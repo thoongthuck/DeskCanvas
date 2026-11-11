@@ -1729,6 +1729,11 @@ function createWindow() {
   });
 
   mainWindow.loadFile('index.html');
+  // 화면 배율은 늘 100% — 예전에 Ctrl + + · - 로 바뀌어 남아 있던 배율도 되돌림, 터치패드 오므리기 확대도 막음 (캔버스 확대는 앱이 따로)
+  Promise.resolve(mainWindow.webContents.setVisualZoomLevelLimits(1, 1)).catch(() => {});
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setZoomLevel(0);
+  });
 
   // 캔버스 화면은 다른 주소로 넘어가지 않음 — 쪽지 속 링크 · 영상 재생기의 '유튜브에서 보기' 등은 기본 브라우저로
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -2980,6 +2985,9 @@ app.on('second-instance', () => {
 
 app.on('ready', () => {
   if (!firstInstance) return;
+  // Electron 기본 메뉴를 없앰 — 창에 메뉴 줄은 없지만 그 단축키는 살아 있어서 Ctrl + + · Ctrl + - 를 누르면 화면 전체가 커지고 작아졌음
+  //   (Ctrl + R 새로 고침 · Ctrl + W 창 닫기 · Ctrl + Shift + I 개발자 도구도 함께 빠짐 — 캔버스는 자기 단축키만, renderer/shortcuts.js)
+  Menu.setApplicationMenu(null);
   genericIcons();          // 윈도우 기본 그림을 창이 뜨는 동안 미리 알아 둠 (저장된 내용을 불러올 때 씀)
   allowYouTubeEmbeds();
   setupWebNotes();

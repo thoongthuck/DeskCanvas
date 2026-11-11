@@ -139,6 +139,7 @@ export const selectionMethods = {
       if (!(slot && slot.hidden)) this.selection.add(f.id);
     });
     this.fileGroups().forEach(g => { if (!g.pinned) this.selection.add(g.id); });
+    this.dropFilesOfSelectedGroups(this.selection);
     this.updateSelection();
   },
 
@@ -196,7 +197,17 @@ export const selectionMethods = {
       if (!(slot && slot.hidden) && touches(this.itemRect('file', f))) ids.push(f.id);
     });
     this.boards.forEach(b => { if (!b.pinned && inside(this.itemRect('board', b))) ids.push(b.id); });
-    return ids;
+    const set = new Set(ids);
+    this.dropFilesOfSelectedGroups(set);
+    return [...set];
+  },
+
+  // 묶음을 골랐으면 그 안의 파일은 따로 고르지 않음 (묶음과 함께 움직이니 — 파일마다 파란 칸이 생기지 않게)
+  dropFilesOfSelectedGroups(set) {
+    this.files.forEach(f => {
+      const g = this.fileGroup(f);
+      if (g && set.has(g.id)) set.delete(f.id);
+    });
   },
 
   // ---- 여러 개 메뉴 (고른 것 위에서 우클릭 — 파일이면 윈도우 메뉴 위에 붙음, menus.js) ----
