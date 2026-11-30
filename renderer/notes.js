@@ -216,7 +216,7 @@ export const noteMethods = {
     el.addEventListener('mousedown', (e) => {
       if (e.target.closest('.check-box, .md-check, .code-copy, .code-lang, .note-link-chip, .note-embed video, .note-embed-poster, .table-add, .note-fold')) return;   // 누르는 기능 · 영상 조작
       const editing = this.editingId === note.id;
-      const onText = e.target.matches('input, textarea');
+      const onText = e.target.matches('input, textarea') || !!e.target.closest('.ink-field.rich-edit');   // 서식 층 위에서 고치는 글 (text-color.js)
       if (!editing && onText) e.preventDefault();                     // 보통 상태: 글자칸에 커서가 생기지 않게
       const canDrag = this.pressSelect(e, note.id);                 // Ctrl · Shift: 여러 개 고르기 — 고정한 쪽지도 (selection.js)
 

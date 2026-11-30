@@ -407,10 +407,21 @@ body.bg-photo .canvas-bg-layer { display: block; }
    굵게: 글자 테두리를 같은 색으로 칠함 · 기울임: 똑바른 글자를 기울여 그림 (아래 'DC Upright' — 따로 그린 기울임 글꼴은 너비가 달라서) */
 .ink-mirror .ink-b { -webkit-text-stroke: 0.045em currentColor; }
 .ink-line { min-height: 1lh; }                      /* 줄 정렬을 보일 때 줄마다 한 칸 (빈 줄도 높이) */
-/* 고른 글자 크기 (보기에서만, renderer/text-color.js) — 크기가 달라 글자칸과 겹칠 수 없어서 서식 층이 자리를 차지하고 글자칸은 숨김 */
+/* 고른 글자 크기 (renderer/text-color.js) — 크기가 달라 글자칸과 겹칠 수 없어서 서식 층이 자리를 차지하고 글자칸은 숨김 */
 .ink-field.rich > .ink-mirror { position: relative; transform: none; }
 .ink-field.rich > textarea { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
-/* 고른 글자 글꼴 (보기에서만) — 크기(손글씨 1.4배)는 renderer/text-color.js 가 font-size 로 */
+/* 고치는 중에도 크기 · 글꼴 · 줄 정렬이 그대로 (rich-edit) — 글자칸은 숨긴 채 글만 받고, 누르기 · 커서 · 고른 자리는 서식 층 위에서 */
+.ink-field.rich-edit > .ink-mirror { pointer-events: auto; cursor: text; user-select: none; }
+.ink-overlay { display: none; position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.ink-field.rich-edit > .ink-overlay { display: block; }
+.ink-overlay > .ink-sel { position: absolute; background: rgba(90, 152, 254, 0.3); }
+.ink-overlay > .ink-caret {
+  position: absolute;
+  border-left: max(1px, calc(1.5px * var(--z))) solid var(--ink);
+  animation: ink-caret-blink 1.06s steps(1) infinite;
+}
+@keyframes ink-caret-blink { 50% { opacity: 0; } }
+/* 고른 글자 글꼴 — 크기(손글씨 1.4배)는 renderer/text-color.js 가 font-size 로 */
 .ink-mirror .ink-f-default { font-family: 'Segoe UI', 'Apple Color Emoji', Tahoma, Geneva, Verdana, sans-serif; }
 .ink-mirror .ink-f-pen { font-family: var(--font-pen); }
 .ink-mirror .ink-f-serif { font-family: var(--font-serif); }

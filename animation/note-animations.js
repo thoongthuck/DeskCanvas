@@ -9,6 +9,7 @@
    - 앱을 켤 때 저장된 노트를 불러오는 동안 (처음 클릭·키 입력 전)
    - 같은 노트를 지웠다가 바로 다시 그릴 때 (불러오기 등)
    - Windows에서 '애니메이션 효과'를 꺼 둔 경우 (동작 줄이기)
+   - 되돌리기 · 다시 실행 (<html data-quiet-anim> — renderer/history.js quietAnimations)
 
    빼려면 index.html에서 이 파일과 note-animations.css를 불러오는 두 줄을 지우면 됩니다.
 
@@ -84,7 +85,7 @@
         if (isNote(n) && !ghosts.has(n) && !n.dataset.leaving) added.push(n);   // 다른 쪽이 사라지게 하려고 되살린 것은 빼고 (웹 페이지 쪽지 — group-animations.js)
       }
     }
-    if (reduceMotion.matches || (!removed.length && !added.length)) return;
+    if (reduceMotion.matches || document.documentElement.dataset.quietAnim || (!removed.length && !added.length)) return;
 
     const removedIds = new Set(removed.map(x => x.el.id).filter(Boolean));
 

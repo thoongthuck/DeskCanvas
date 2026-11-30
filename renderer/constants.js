@@ -83,6 +83,14 @@ export const NOTE_ALIGNS = ['left', 'center', 'right', 'justify'];
 export const CALENDAR_BANDS = { navy: '#2E3D57', red: '#F0483E', yellow: '#F6CF64' };
 export const NOTE_MIN_WIDTH = 160;
 export const NOTE_MIN_HEIGHT = 120;
+// 표 쪽지는 더 작게 줄일 수 있음 (한 열 최소 24px — styles/table-note.css · table-note.js)
+export const TABLE_NOTE_MIN_WIDTH = 72;
+export const TABLE_NOTE_MIN_HEIGHT = 56;
+export const TABLE_MIN_COL = 24;
+// 쪽지 종류에 맞는 가장 작은 크기 (drag.js 모서리 끌기 · table-note.js)
+export const noteMinSize = (note) => (note && note.type === 'table'
+  ? { width: TABLE_NOTE_MIN_WIDTH, height: TABLE_NOTE_MIN_HEIGHT }
+  : { width: NOTE_MIN_WIDTH, height: NOTE_MIN_HEIGHT });
 export const NOTE_MAX_AUTO_WIDTH = 720;   // '자동 확장'으로 넓어질 수 있는 한계 (zoom 1 기준)
 
 // 설정 기본값 — '지금 동작대로' (사용자 확인)

@@ -5,10 +5,11 @@
 //     (고른 글자가 없으면 우클릭은 쪽지 메뉴 그대로). 막대 밖을 누르면 닫힘. Ctrl+B · I · U 로도 (고른 채)
 //   서식은 글자 위치로 저장 (note.spans · note.titleSpans · item.spans · note.table.spans[행][열]
 //     = [{ s: 시작, e: 끝, c?: 글자 색, h?: 형광펜 색, b?: 굵게, i?: 기울임, u?: 밑줄, x?: 취소선, a?: 줄 정렬, z?: 글자 크기 배율 }], 겹치지 않는 조각)
-//     글자 크기(z)는 쪽지 글자 크기의 몇 배, 글꼴(f)은 default · pen · serif · mono — 둘 다 줄 정렬처럼 수정을 마친 뒤(보기)에만 보임
-//       (글자 폭이 달라 글자칸과 겹칠 수 없어서, 그때는 서식 층이 자리를 차지 · .ink-field.rich)
+//     글자 크기(z)는 쪽지 글자 크기의 몇 배, 글꼴(f)은 default · pen · serif · mono
+//       (글자 폭이 달라 글자칸과 겹칠 수 없어서, 서식 층이 자리를 차지 · .ink-field.rich)
 //     줄 정렬(a)은 고른 글자가 걸친 줄 전체(줄 끝 줄바꿈까지)에 — 줄의 첫 글자에 붙은 정렬이 그 줄의 정렬
-//       글자칸은 한 칸에 정렬이 하나뿐이라 줄마다 다른 정렬은 수정을 마친 뒤(보기)에만 보임 — 고치는 중에는 쪽지 정렬 그대로
+//     크기 · 글꼴 · 줄 정렬이 있는 글자칸을 고치는 동안은 서식 층 위에서 고침 (rich-edit — 아래 mirrorPoint):
+//       글자칸은 숨긴 채 글만 받고, 커서 · 고른 자리는 서식 층에 그리고, 누르기 · ↑ ↓ · Home · End 는 서식 층에 보이는 줄대로
 //     글을 고치면 위치가 따라 움직이고, 서식 있는 글 바로 뒤에 이어 쓰거나 바꿔 쓰면 같은 서식 (워드처럼)
 //   그리기: 글자칸 뒤에 같은 글을 서식을 입혀 그린 층(.ink-mirror)을 두고, 서식이 있으면 글자칸 글은 투명 (마크다운 편집기와 같은 방식)
 //     글자칸과 커서 자리가 어긋나지 않게 글자 너비가 바뀌는 서식은 없음 — 굵게는 글자 테두리를 칠해서, 기울임은 똑바른 글자를 기울여서
@@ -142,7 +143,7 @@ export function lineRange(text, s, e) {
   return { s: ls, e: nl < 0 ? text.length : nl + 1 };
 }
 
-// 서식을 입힌 글 (층 · 연대표 그림이 씀) — lines: 줄마다 따로 (줄 정렬을 보일 때), sized: 글자 크기 · 글꼴도 (둘 다 수정 중이 아닐 때만)
+// 서식을 입힌 글 (층 · 연대표 그림이 씀) — lines: 줄마다 따로 (줄 정렬을 보일 때), sized: 글자 크기 · 글꼴도
 //   noteFont: 쪽지 글꼴 — 손글씨 쪽지 안의 다른 글꼴은 1.4배를 되돌림
 export function inkHtml(text, spans, { lines = false, sized = false, noteFont = 'default' } = {}) {
   if (lines) {
@@ -154,7 +155,7 @@ export function inkHtml(text, spans, { lines = false, sized = false, noteFont = 
       const part = spans.filter(x => x.e > ls && x.s < le)
         .map(x => ({ ...x, s: Math.max(0, x.s - ls), e: Math.min(line.length, x.e - ls) }));
       const inner = line.length ? inkHtml(line, part, { sized, noteFont }).slice(0, -1) : '<br>';   // 끝에 붙는 줄바꿈은 뺌
-      out.push(`<div class="ink-line"${align ? ` style="text-align:${align}"` : ''}>${inner}</div>`);
+      out.push(`<div class="ink-line" data-s="${ls}"${align ? ` style="text-align:${align}"` : ''}>${inner}</div>`);   // data-s: 줄 첫 글자 자리 (커서 — mirrorPoint)
       ls = le + 1;
     });
     return out.join('');
@@ -180,6 +181,53 @@ export function inkHtml(text, spans, { lines = false, sized = false, noteFont = 
   return `${html}${esc(text.slice(pos))}\n`;        // 마지막 빈 줄도 높이를 갖게
 }
 
+// ---- 서식 층 위에서 고치기 (크기 · 글꼴 · 줄 정렬이 있는 글자칸 — inkField 의 rich-edit) ----
+//   글자칸(투명)이 글을 받고, 커서 · 고른 자리는 서식 층의 같은 글자 자리에 그림. 누르기 · 끌기 · ↑ ↓ · Home · End 는 서식 층 모양대로
+//   글 자리(pos, 0 ~ 글 길이) ↔ 서식 층 안의 자리: 층의 글자를 차례로 세면 글과 같음 (줄 정렬 때는 줄마다 data-s 부터)
+
+// 글 자리 → 서식 층 안 { node, offset }
+function mirrorPoint(mirror, pos) {
+  const lines = [...mirror.children].filter(el => el.classList.contains('ink-line'));
+  let box = { el: mirror, s: 0 };
+  lines.forEach(el => { const s = Number(el.dataset.s); if (s <= pos) box = { el, s }; });
+  let rest = pos - box.s;
+  const walker = document.createTreeWalker(box.el, NodeFilter.SHOW_TEXT);
+  let n;
+  let last = null;
+  while ((n = walker.nextNode())) {
+    if (rest <= n.data.length) return { node: n, offset: rest };
+    rest -= n.data.length;
+    last = n;
+  }
+  return last ? { node: last, offset: last.data.length } : { node: box.el, offset: 0 };
+}
+
+// 서식 층 안 { node, offset } → 글 자리
+function mirrorOffset(mirror, node, offset) {
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const line = el && el.closest('.ink-line');
+  const root = line && mirror.contains(line) ? line : mirror;
+  const range = document.createRange();
+  range.setStart(root, 0);
+  try { range.setEnd(node, offset); } catch (_) { return null; }
+  return (line ? Number(line.dataset.s) : 0) + range.toString().length;
+}
+
+// 글 자리의 커서 모양 (화면 좌표) — 그 자리에 잠깐 폭 없는 글자를 넣어 잼 (큰 글자 옆이면 커서도 크게)
+function mirrorCaretRect(mirror, pos) {
+  const p = mirrorPoint(mirror, pos);
+  const mark = document.createElement('span');
+  mark.textContent = '​';
+  const range = document.createRange();
+  range.setStart(p.node, p.offset);
+  range.insertNode(mark);
+  const r = mark.getBoundingClientRect();
+  const parent = mark.parentNode;
+  mark.remove();
+  parent.normalize();                               // 넣느라 나뉜 글자 조각을 다시 하나로
+  return r;
+}
+
 export const textColorMethods = {
   // 글자칸을 색 층과 함께 감쌈 — access: { spans() → 지금 색 칸, set(spans) }
   inkField(note, ta, access) {
@@ -188,22 +236,185 @@ export const textColorMethods = {
     const mirror = document.createElement('div');
     mirror.className = 'ink-mirror';
     mirror.setAttribute('aria-hidden', 'true');
-    wrap.append(mirror, ta);
+    const overlay = document.createElement('div');   // 고치는 중 서식 층 위의 커서 · 고른 자리 (rich-edit)
+    overlay.className = 'ink-overlay';
+    overlay.setAttribute('aria-hidden', 'true');
+    wrap.append(mirror, ta, overlay);
     const sync = () => { mirror.style.transform = ta.scrollTop ? `translateY(${-ta.scrollTop}px)` : ''; };
+    const richEdit = () => wrap.classList.contains('rich-edit');
     ta.inkAccess = access;
+
+    // 커서 · 고른 자리 그리기 (rich-edit 일 때만 — 아니면 글자칸 자기 커서가 보임)
+    //   고른 자리는 서식 막대를 쓰는 동안(글자칸이 키보드를 잠깐 놓아도)에도 보임
+    const paintCaret = () => {
+      overlay.textContent = '';
+      if (!richEdit()) return;
+      const focused = document.activeElement === ta;
+      const bar = this.textColorBar;
+      if (!focused && !(bar && bar.field === ta)) return;
+      const box = wrap.getBoundingClientRect();
+      const s = ta.selectionStart;
+      const e = ta.selectionEnd;
+      const put = (cls, r) => {
+        const d = document.createElement('div');
+        d.className = cls;
+        d.style.left = `${r.left - box.left}px`;
+        d.style.top = `${r.top - box.top}px`;
+        d.style.width = `${r.width}px`;
+        d.style.height = `${r.height}px`;
+        overlay.appendChild(d);
+      };
+      if (s !== e) {
+        const a = mirrorPoint(mirror, s);
+        const b = mirrorPoint(mirror, e);
+        const range = document.createRange();
+        range.setStart(a.node, a.offset);
+        range.setEnd(b.node, b.offset);
+        [...range.getClientRects()].forEach(r => { if (r.width > 0.5) put('ink-sel', r); });
+      }
+      if (focused) {
+        const r = mirrorCaretRect(mirror, ta.selectionDirection === 'backward' ? s : e);
+        put('ink-caret', { left: r.left, top: r.top, width: 0, height: r.height });
+      }
+    };
+    const paintSoon = () => requestAnimationFrame(paintCaret);
+
     ta.inkPaint = () => {
       const spans = access.spans();
       const on = spans.length > 0;
       ta.classList.toggle('inked', on);
-      // 줄 정렬은 수정 중이 아닐 때만 (고치는 중에는 글자칸 커서와 맞게 한 줄로 흘려 그림)
-      const view = on && this.editingId !== note.id;
-      const lines = view && spans.some(sp => sp.a);
-      const sized = view && spans.some(sp => sp.z || sp.f);
-      wrap.classList.toggle('rich', sized);            // 크기가 다른 글: 서식 층이 자리를 차지하고 글자칸은 숨김 (styles.css)
-      mirror.innerHTML = on ? inkHtml(ta.value, spans, { lines, sized, noteFont: note.font }) : '';
+      // 줄 정렬 · 글자 크기 · 글꼴은 서식 층에 그대로 — 고치는 중이면 서식 층 위에서 고침 (rich-edit, 글자칸은 숨겨 두고 글만 받음)
+      const editing = this.editingId === note.id;
+      const hasLines = on && spans.some(sp => sp.a);
+      const hasSized = on && spans.some(sp => sp.z || sp.f);
+      const rich = editing ? hasLines || hasSized : hasSized;
+      wrap.classList.toggle('rich', rich);             // 서식 층이 자리를 차지하고 글자칸은 숨김 (styles.css)
+      wrap.classList.toggle('rich-edit', editing && rich);
+      if (!(editing && rich)) ta.inkGoalX = null;
+      mirror.innerHTML = on ? inkHtml(ta.value, spans, { lines: hasLines, sized: hasSized, noteFont: note.font }) : '';
       sync();
+      paintCaret();
     };
     ta.addEventListener('scroll', sync);
+
+    // ---- rich-edit: 서식 층을 눌러 커서 · 끌어 고르기 · 두 번 누르면 낱말 · 세 번이면 줄 ----
+    const pointOffset = (x, y) => {
+      const box = mirror.getBoundingClientRect();
+      if (y < box.top) return 0;
+      if (y > box.bottom) return ta.value.length;
+      let node = null;
+      let offset = 0;
+      if (document.caretPositionFromPoint) {
+        const p = document.caretPositionFromPoint(x, y);
+        if (p) { node = p.offsetNode; offset = p.offset; }
+      } else if (document.caretRangeFromPoint) {
+        const r = document.caretRangeFromPoint(x, y);
+        if (r) { node = r.startContainer; offset = r.startOffset; }
+      }
+      if (!node || !mirror.contains(node)) return null;
+      const at = mirrorOffset(mirror, node, offset);
+      return at === null ? null : Math.max(0, Math.min(ta.value.length, at));
+    };
+    const setSel = (anchor, focus) => {
+      ta.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
+      paintCaret();
+    };
+    const wordAt = (pos) => {                         // 낱말 [s, e) — 글자 · 숫자가 이어진 곳 (한글 포함)
+      const text = ta.value;
+      const isWord = (ch) => /[\p{L}\p{N}_]/u.test(ch || '');
+      let s = pos;
+      let e = pos;
+      if (!isWord(text[pos]) && isWord(text[pos - 1])) s = e = pos - 1;
+      if (!isWord(text[s])) return { s: pos, e: Math.min(text.length, pos + 1) };
+      while (s > 0 && isWord(text[s - 1])) s--;
+      while (e < text.length && isWord(text[e])) e++;
+      return { s, e };
+    };
+    mirror.addEventListener('mousedown', (e) => {
+      if (!richEdit() || ta.readOnly) return;
+      if (e.button === 2) {                             // 우클릭: 글자칸이 키보드 · 고른 글자를 놓지 않게 (서식 막대 — barMenu)
+        e.preventDefault();
+        return;
+      }
+      if (e.button !== 0) return;
+      const at = pointOffset(e.clientX, e.clientY);
+      if (at === null) return;
+      e.preventDefault();                               // 서식 층 글자는 고르지 않음 (글자칸 고르기로)
+      ta.focus({ preventScroll: true });
+      ta.inkGoalX = null;
+      const text = ta.value;
+      let anchor = at;
+      if (e.detail === 2) {
+        const w = wordAt(at);
+        setSel(w.s, w.e);
+        return;
+      }
+      if (e.detail >= 3) {
+        const ls = text.lastIndexOf('\n', at - 1) + 1;
+        const nl = text.indexOf('\n', at);
+        setSel(ls, nl < 0 ? text.length : nl);
+        return;
+      }
+      if (e.shiftKey) anchor = ta.selectionDirection === 'backward' ? ta.selectionEnd : ta.selectionStart;
+      setSel(anchor, at);
+      const move = (ev) => {
+        if (document.activeElement !== ta) return;      // 표: 다른 칸으로 넘어가 칸 고르기가 됨 (table-note.js)
+        const p = pointOffset(ev.clientX, ev.clientY);
+        if (p !== null) setSel(anchor, p);
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        ta.dispatchEvent(new Event('mouseup'));         // 고른 뒤에 하는 일 (서식 막대 등)
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+
+    // ---- rich-edit: ↑ ↓ · Home · End 는 서식 층에 보이는 줄대로 (글자칸 안의 줄은 글자 크기가 달라 줄바꿈이 다름) ----
+    ta.addEventListener('keydown', (e) => {
+      if (!richEdit() || e.isComposing || e.keyCode === 229) return;
+      const k = e.key;
+      const vertical = k === 'ArrowUp' || k === 'ArrowDown';
+      if (e.defaultPrevented || e.altKey || e.metaKey || !(vertical || k === 'Home' || k === 'End') || (e.ctrlKey && vertical)) {
+        if (!vertical) ta.inkGoalX = null;
+        paintSoon();                                    // 글자칸이 커서를 옮긴 뒤에 다시 그림
+        return;
+      }
+      if (e.ctrlKey) { ta.inkGoalX = null; paintSoon(); return; }   // Ctrl+Home · End: 글 처음 · 끝 (글자칸 그대로)
+      e.preventDefault();
+      const back = ta.selectionDirection === 'backward';
+      const focus = back ? ta.selectionStart : ta.selectionEnd;
+      const anchor = back ? ta.selectionEnd : ta.selectionStart;
+      const r = mirrorCaretRect(mirror, focus);
+      const box = mirror.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      let to;
+      if (vertical) {
+        // 위 · 아래 줄 — 조금씩 옮겨 가며 다른 줄에 닿을 때까지 (줄마다 글자 크기가 달라 줄 높이가 다름)
+        if (ta.inkGoalX == null) ta.inkGoalX = r.left;
+        const up = k === 'ArrowUp';
+        to = null;
+        for (let ny = up ? r.top - 1 : r.bottom + 1; up ? ny >= box.top - 1 : ny <= box.bottom + 1; ny += up ? -3 : 3) {
+          const p = pointOffset(ta.inkGoalX, ny);
+          if (p === null || p === focus) continue;
+          const pr = mirrorCaretRect(mirror, p);
+          if (up ? pr.bottom <= r.top + r.height * 0.5 : pr.top >= r.bottom - r.height * 0.5) {
+            to = p;
+            break;
+          }
+        }
+      } else {
+        ta.inkGoalX = null;
+        to = pointOffset(k === 'Home' ? box.left + 0.5 : box.right - 0.5, y);
+      }
+      if (to === null) to = k === 'ArrowUp' || k === 'Home' ? 0 : ta.value.length;
+      setSel(e.shiftKey ? anchor : to, to);
+    });
+    ta.addEventListener('keyup', paintSoon);
+    ta.addEventListener('focus', paintSoon);
+    ta.addEventListener('blur', paintSoon);
+    ta.addEventListener('select', paintSoon);
     // Ctrl+B · I · U — 고른 글자 굵게 · 기울임 · 밑줄 (한 번 더 누르면 뺌)
     ta.addEventListener('keydown', (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing) return;
@@ -214,8 +425,8 @@ export const textColorMethods = {
       if (ta.selectionStart === ta.selectionEnd) return;
       this.toggleTextStyle(note, ta, ta.selectionStart, ta.selectionEnd, key);
     });
-    // 고른 글자 위에서 우클릭 → 서식 막대 (쪽지 메뉴 대신)
-    ta.addEventListener('contextmenu', (e) => {
+    // 고른 글자 위에서 우클릭 → 서식 막대 (쪽지 메뉴 대신) — rich-edit 에서는 서식 층 위를 누름
+    const barMenu = (e) => {
       const s = ta.selectionStart;
       const end = ta.selectionEnd;
       if (this.editingId !== note.id || ta.readOnly || s === end) return;
@@ -223,7 +434,10 @@ export const textColorMethods = {
       e.stopPropagation();
       this.closeMenus();
       this.showTextColorBar(note, ta, s, end, { x: e.clientX, y: e.clientY });
-    });
+      paintSoon();
+    };
+    ta.addEventListener('contextmenu', barMenu);
+    mirror.addEventListener('contextmenu', (e) => { if (richEdit()) barMenu(e); });
     // 고른 것을 풀면 막대도 닫음
     const collapsed = () => {
       const bar = this.textColorBar;
@@ -308,7 +522,7 @@ export const textColorMethods = {
     }
     bar.appendChild(styleRow);
 
-    // 크기 — 쪽지 글자 크기의 몇 배 (수정을 마치면 보임)
+    // 크기 — 쪽지 글자 크기의 몇 배
     if (ops.size) {
       const sizeRow = document.createElement('div');
       sizeRow.className = 'text-style-row';
@@ -330,7 +544,7 @@ export const textColorMethods = {
       bar.appendChild(sizeRow);
     }
 
-    // 글꼴 — 쪽지 글꼴과 같은 것을 고르면 따로 두지 않음 (수정을 마치면 보임)
+    // 글꼴 — 쪽지 글꼴과 같은 것을 고르면 따로 두지 않음
     if (ops.font) {
       const fontRow = document.createElement('div');
       fontRow.className = 'text-style-row';
@@ -344,7 +558,7 @@ export const textColorMethods = {
         btn.type = 'button';
         btn.className = `text-size-btn text-font-btn text-font-${key}` + (now === key ? ' current' : '');
         btn.textContent = t(FONT_LABEL[key]);
-        btn.title = `${t(FONT_LABEL[key])} ${t('textStyle.viewHint')}`;
+        btn.title = t(FONT_LABEL[key]);
         btn.addEventListener('click', () => ops.font(key));
         fontRow.appendChild(btn);
       });
@@ -603,7 +817,7 @@ export const textColorMethods = {
     return this.editInk(note, list, (x, sp) => paintSpans(sp, x.s, x.e, { [key]: on ? null : 1 }, x.ta.value.length));
   },
 
-  // 줄 정렬 — 고른 글자가 걸친 줄 전체에. 쪽지 정렬과 같으면 따로 적지 않음 (쪽지 정렬을 따름) · 수정을 마치면 보임
+  // 줄 정렬 — 고른 글자가 걸친 줄 전체에. 쪽지 정렬과 같으면 따로 적지 않음 (쪽지 정렬을 따름) · 고치는 중에도 바로 보임 (rich-edit)
   alignInk(note, targets, align) {
     const same = align === (note.align || 'left');
     const lines = (targets || []).filter(x => x.ta).map(x => ({ ta: x.ta, ...lineRange(x.ta.value, x.s, x.e) }));

@@ -56,6 +56,7 @@ export const historyMethods = {
   undo() {
     if (this.editingId) this.stopEditing();
     if (!this.undoStack.length) return false;
+    this.quietAnimations();
     const current = this.snapshot();
     const entry = this.undoStack.pop();
     const marks = JSON.parse(entry);
@@ -75,6 +76,7 @@ export const historyMethods = {
   redo() {
     if (this.editingId) this.stopEditing();
     if (!this.redoStack.length) return false;
+    this.quietAnimations();
     const current = this.snapshot();
     const entry = this.redoStack.pop();
     const marks = JSON.parse(entry);
@@ -91,6 +93,15 @@ export const historyMethods = {
       this.trashDesktopFiles(this.files.filter(f => f.source === 'desktop' && again.has(key(f.path))));
     }
     return true;
+  },
+
+  // 되돌리기 · 다시 실행으로 생기고 사라지는 쪽지 · 묶음 · 사진은 붙이기 · 떼기 움직임 없이 바로 (animation/*.js 가 이 표시를 봄)
+  //   다시 그린 것을 지켜보는 쪽(MutationObserver)은 이 일이 끝난 뒤에 불리므로 조금 뒤에 표시를 뗌
+  quietAnimations() {
+    const root = document.documentElement;
+    root.dataset.quietAnim = '1';
+    clearTimeout(this.quietAnimTimer);
+    this.quietAnimTimer = setTimeout(() => { delete root.dataset.quietAnim; }, 80);
   },
 
   // 스냅숏에 표시 더하기 — restore: 되돌릴 때 휴지통에서 되살릴 경로, retrash: 다시 실행할 때 다시 휴지통으로 보낼 경로

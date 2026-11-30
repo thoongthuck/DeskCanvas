@@ -14,6 +14,7 @@
    - 지우고 바로 다시 그릴 때 (되돌리기 · 다시 그리기 등) — 한 번 화면에 나왔던 id 는 다시 나와도 묶기 없음
    - 앱을 켤 때 저장된 것을 불러오는 동안 (처음 클릭·키 입력 전)
    - Windows에서 '애니메이션 효과'를 꺼 둔 경우 (동작 줄이기)
+   - 되돌리기 · 다시 실행 (<html data-quiet-anim> — renderer/history.js quietAnimations)
 
    빼려면 index.html에서 이 파일과 group-animations.css를 불러오는 두 줄을 지우면 됩니다.
 
@@ -131,12 +132,13 @@
       }
     }
     // 새로 생긴 것: 처음 보는 id 만 묶기 (다시 그린 것 · 자리만 옮긴 것 · 되돌리기로 돌아온 것은 그대로)
+    const quiet = reduceMotion.matches || !!document.documentElement.dataset.quietAnim;
     for (const el of added) {
       if (!el.id || seen.has(el.id)) continue;
       seen.add(el.id);
-      if (userActive && !reduceMotion.matches && el.isConnected) wrap(el);
+      if (userActive && !quiet && el.isConnected) wrap(el);
     }
-    if (reduceMotion.matches || !removed.length) return;
+    if (quiet || !removed.length) return;
 
     let played = false;
     for (const { el, parent, next } of removed) {

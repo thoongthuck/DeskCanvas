@@ -8,12 +8,12 @@
 //            ↑ ↓ 위 · 아래 칸 (칸 안 첫 줄 · 마지막 줄에서) · Alt+Enter 칸 안에서 줄 바꾸기 · Shift+Enter 수정 끝내기
 //            오른쪽 · 아래 가장자리의 + — 누르면 열 · 행 하나, 누른 채 끌면 끄는 만큼 늘고 되돌아오면 줄어듦 (startTableAddDrag)
 //   우클릭 › 표 › 위 · 아래에 행 추가 · 왼쪽 · 오른쪽에 열 추가 · 행 · 열 삭제 (누른 칸 기준)
-//   표는 쪽지를 가득 채움 — 쪽지를 크게 하면 행 · 열이 늘어남, 표보다 작게는 못 줄임 (fit.js)
+//   표는 쪽지를 가득 채움 — 쪽지를 크게 하면 칸이 넓어지고, 작게 하면 칸이 좁아짐 (한 열 최소 24px · 그보다 작게는 못 줄임 — fit.js)
 //   행 · 열을 넣고 빼면 칸 크기는 그대로 두고 쪽지가 한 행 · 한 열만큼 커지고 작아짐
 //   (새 표 · 표에 딱 맞은 쪽지는 표 높이를 따라 저절로 — 정한 높이를 가장 작게 두어서)
 // (InfiniteCanvas 에 붙는 메서드 모음 — renderer/app.js 에서 합쳐짐)
 import { t } from './i18n.js';
-import { NOTE_MIN_WIDTH, NOTE_MIN_HEIGHT } from './constants.js';
+import { TABLE_NOTE_MIN_WIDTH, TABLE_NOTE_MIN_HEIGHT, TABLE_MIN_COL } from './constants.js';
 import { cleanSpans } from './text-color.js';
 
 const MAX_ROWS = 60;
@@ -48,6 +48,44 @@ function parseTsv(text) {
   row.push(cell);
   rows.push(row);
   return rows;
+}
+
+// 웹 · 워드 · 한글에서 복사한 표 (HTML) → 칸. 합친 칸은 왼쪽 위 칸에 글, 나머지는 빈 칸. 표가 없으면 null
+function parseHtmlTable(html) {
+  if (!html || !/<table[\s>]/i.test(html)) return null;
+  let doc;
+  try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (_) { return null; }
+  const table = doc.querySelector('table');
+  if (!table) return null;
+  const grid = [];
+  [...table.rows].slice(0, MAX_ROWS).forEach((tr, r) => {
+    grid[r] = grid[r] || [];
+    let c = 0;
+    [...tr.cells].forEach(td => {
+      while (grid[r][c] !== undefined) c++;                       // 위 행의 합친 칸이 차지한 자리는 건너뜀
+      const text = (td.innerText || td.textContent || '').replace(/\r\n?/g, '\n').replace(/ /g, ' ').trim();
+      const rs = Math.max(1, Math.min(MAX_ROWS, td.rowSpan || 1));
+      const cs = Math.max(1, Math.min(MAX_COLS, td.colSpan || 1));
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) {
+        grid[r + i] = grid[r + i] || [];
+        grid[r + i][c + j] = i === 0 && j === 0 ? text : '';
+      }
+      c += cs;
+    });
+  });
+  const rows = grid.filter(Boolean).map(row => Array.from(row, v => v ?? ''));
+  return rows.some(row => row.length) ? rows : null;
+}
+
+// 붙여넣는 것 → 칸. 탭이 든 글(엑셀 · 한셀 · 구글 시트)은 탭 · 줄로 나누고, 아니면 HTML 표(웹 · 워드 · 한글),
+//   둘 다 아니면 한 칸 (줄이 여럿인 그냥 글은 한 칸 안에 — 행으로 나누지 않음)
+function clipboardGrid(data) {
+  if (!data) return null;
+  const text = data.getData('text/plain');
+  if (text && /\t/.test(text)) return parseTsv(text);
+  const html = parseHtmlTable(data.getData('text/html'));
+  if (html) return html;
+  return text ? [[text.replace(/\r\n?/g, '\n')]] : null;
 }
 
 // 새 표 — 머리 행 + 두 행, 세 열
@@ -112,7 +150,7 @@ export const tableNoteMethods = {
 
   addTableNoteAt(at) {
     // 높이는 가장 작게 — 표 높이에 딱 맞게 늘어난 채로 시작 (fit.js)
-    return this.addNoteAt(at, { type: 'table', width: 340, height: NOTE_MIN_HEIGHT, table: newTable() }, { edit: true });
+    return this.addNoteAt(at, { type: 'table', width: 340, height: TABLE_NOTE_MIN_HEIGHT, table: newTable() }, { edit: true });
   },
 
   // ---- 그리기 ----
@@ -125,7 +163,7 @@ export const tableNoteMethods = {
       if (!this.tableSelFor(note)) return;
       e.preventDefault();
       e.stopPropagation();                             // 캔버스 붙여넣기(쪽지 · 사진)로 가지 않게
-      this.pasteTableText(note, e.clipboardData ? e.clipboardData.getData('text/plain') : '');
+      this.pasteTableGrid(note, clipboardGrid(e.clipboardData));
     });
     const table = document.createElement('table');
     table.className = 'note-table';
@@ -221,6 +259,27 @@ export const tableNoteMethods = {
       this.fitNote(note);
     });
     ta.addEventListener('keydown', (e) => this.handleTableKey(e, note, r, c));
+    // 엑셀 · 표에서 복사한 여러 칸 — 이 칸부터 칸에 맞춰 (한 칸짜리 글은 글자칸에 그대로)
+    ta.addEventListener('paste', (e) => {
+      if (ta.readOnly) return;
+      const grid = clipboardGrid(e.clipboardData);
+      if (!grid) return;
+      if (grid.length === 1 && grid[0].length <= 1) {               // 한 칸 — 글자칸에 그대로 (엑셀 한 칸 복사의 끝 줄바꿈은 뺌)
+        const plain = e.clipboardData.getData('text/plain');
+        const one = grid[0][0] ?? '';
+        if (one === plain.replace(/\r\n?/g, '\n')) return;
+        e.preventDefault();
+        if (!document.execCommand('insertText', false, one)) {
+          ta.setRangeText(one, ta.selectionStart, ta.selectionEnd, 'end');
+          ta.dispatchEvent(new Event('input'));
+        }
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();                             // 캔버스 붙여넣기(쪽지 · 사진)로 가지 않게
+      this.setTableSel(note, r, c, r, c);
+      this.pasteTableGrid(note, grid);
+    });
     // 우클릭 › 표 › 가 이 칸을 기준으로 (쪽지 우클릭 메뉴가 바로 뒤에 열림 — notes.js)
     ta.addEventListener('contextmenu', () => { this.tableMenuCell = { id: note.id, r, c, at: Date.now() }; });
     ta.addEventListener('focus', () => { this.tableMenuCell = { id: note.id, r, c, at: Date.now() }; });
@@ -292,6 +351,16 @@ export const tableNoteMethods = {
     } else if (e.key === 'ArrowDown' && !lastRow && !ta.value.slice(ta.selectionEnd).includes('\n')) {
       e.preventDefault();
       this.focusTableCell(note, r + rs, c);
+    } else if (e.key === 'ArrowLeft' && !e.shiftKey && !e.ctrlKey && !e.altKey
+      && ta.selectionStart === 0 && ta.selectionEnd === 0 && (c > 0 || r > 0)) {
+      e.preventDefault();                                         // 칸 맨 앞에서 ← : 왼쪽 칸 끝 (첫 열이면 위 행 마지막 칸)
+      if (c > 0) this.focusTableCell(note, r, c - 1);
+      else this.focusTableCell(note, r - 1, rows[0].length - 1);
+    } else if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.altKey
+      && ta.selectionStart === ta.value.length && ta.selectionEnd === ta.value.length && (!lastCol || !lastRow)) {
+      e.preventDefault();                                         // 칸 맨 끝에서 → : 오른쪽 칸 앞 (마지막 열이면 아래 행 첫 칸)
+      if (!lastCol) this.focusTableCell(note, r, c + cs, 'start');
+      else this.focusTableCell(note, r + rs, 0, 'start');
     }
   },
 
@@ -363,7 +432,7 @@ export const tableNoteMethods = {
     const table = el && el.querySelector('.note-table');
     const cols = note.table.rows[0].length;
     const w = table ? table.getBoundingClientRect().width / this.zoom : this.tableBaseSize(note).width - 40;
-    return Math.max(24, w / cols);
+    return Math.max(TABLE_MIN_COL, w / cols);
   },
 
   // 열마다 지금 너비 (월드 좌표) — 그려진 표 너비 × 열 비율 (첫 행에 합친 칸이 있어도 맞게)
@@ -371,7 +440,7 @@ export const tableNoteMethods = {
     const el = document.getElementById(note.id);
     const table = el && el.querySelector('.note-table');
     const cols = note.table.rows[0].length;
-    const total = table ? table.getBoundingClientRect().width / this.zoom : Math.max(24 * cols, this.tableBaseSize(note).width - 40);
+    const total = table ? table.getBoundingClientRect().width / this.zoom : Math.max(TABLE_MIN_COL * cols, this.tableBaseSize(note).width - 40);
     return this.tableColFractions(note).map(f => f * total);
   },
 
@@ -447,7 +516,7 @@ export const tableNoteMethods = {
       const px = this.tableColPx(note);
       const c = hit.index;
       const pair = px[c] + px[c + 1];
-      const min = Math.min(24, pair / 2);
+      const min = Math.min(TABLE_MIN_COL, pair / 2);
       move = (ev) => {
         const w = Math.max(min, Math.min(pair - min, px[c] + (ev.clientX - e.clientX) / z));
         const next = px.slice();
@@ -487,11 +556,11 @@ export const tableNoteMethods = {
 
   // 쪽지가 정한 너비 — 표가 넓어 늘어나 있던 너비(fit.js)에서 이어서 (한계 안에서)
   setTableWidth(note, width) {
-    note.width = Math.round(Math.max(NOTE_MIN_WIDTH, Math.min(MAX_WIDTH, width)));
+    note.width = Math.round(Math.max(TABLE_NOTE_MIN_WIDTH, Math.min(MAX_WIDTH, width)));
   },
 
   setTableHeight(note, height) {
-    note.height = Math.round(Math.max(NOTE_MIN_HEIGHT, Math.min(MAX_HEIGHT, height)));
+    note.height = Math.round(Math.max(TABLE_NOTE_MIN_HEIGHT, Math.min(MAX_HEIGHT, height)));
   },
 
   // 쪽지를 표보다 크게 늘려 둔 것인지 — 그때는 정한 높이가 크기를 정함 (표에 딱 맞은 쪽지는 fit.js 가 늘림)
@@ -522,7 +591,7 @@ export const tableNoteMethods = {
 
   // + 를 누른 채 끌기 — 아래(오른쪽)로 끄는 만큼 행(열)이 늘고, 되돌아오면 줄어듦
   //   줄일 때는 끝에 붙은 빈 행 · 열만 (글이 든 칸은 끌어서 지우지 않음 — 지우기는 우클릭 › 표 ›)
-  //   한 칸 = 표에서 가장 낮은 행 높이 · 열 최소 너비(64px). 끌지 않고 떼면 하나 추가. 되돌리기는 끌기 한 번에 한 단계
+  //   한 칸 = 표에서 가장 낮은 행 높이 · 지금 한 열 너비. 끌지 않고 떼면 하나 추가. 되돌리기는 끌기 한 번에 한 단계
   startTableAddDrag(e, note, axis) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -533,7 +602,7 @@ export const tableNoteMethods = {
     const max = axis === 'row' ? MAX_ROWS : MAX_COLS;
     const heights = [...el.querySelectorAll('.note-table tr')].map(tr => tr.getBoundingClientRect().height);
     const colW = this.tableColWidth(note);              // 열은 이 너비 그대로 — 쪽지가 열 수만큼 넓어지고 좁아짐
-    const step = axis === 'row' ? Math.max(12, Math.min(...heights)) : Math.max(24, colW * this.zoom);
+    const step = axis === 'row' ? Math.max(12, Math.min(...heights)) : Math.max(TABLE_MIN_COL, colW * this.zoom);
     const start = axis === 'row' ? e.clientY : e.clientX;
     const startCount = size();
     const startWidth = this.tableBaseSize(note).width;
@@ -882,10 +951,10 @@ export const tableNoteMethods = {
   },
 
   // 붙여넣기 — 한 칸짜리 글이면 고른 칸 모두에, 여러 칸이면 고른 곳 왼쪽 위부터 (모자라면 행 · 열을 늘림)
-  pasteTableText(note, text) {
+  //   grid: [[칸 글, …], …] (clipboardGrid — 엑셀 · 웹 · 워드 표). 붙인 칸을 골라 둠 (무엇이 들어갔는지 보이게)
+  pasteTableGrid(note, grid) {
     const sel = this.tableSelFor(note);
-    if (!sel || typeof text !== 'string' || !text) return;
-    const grid = parseTsv(text);
+    if (!sel || !Array.isArray(grid) || !grid.some(g => g.length)) return;
     const R = this.tableSelRect(sel);
     const t = note.table;
     this.record();
