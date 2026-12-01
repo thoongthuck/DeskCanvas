@@ -195,7 +195,7 @@ export const tableNoteMethods = {
         td.appendChild(this.createTableCell(note, r, c));
         // 늘어난 칸의 빈 곳을 눌러도 그 칸 글자칸으로 (수정 중)
         td.addEventListener('mousedown', (e) => {
-          if (e.target !== td || e.button !== 0 || e.shiftKey || this.editingId !== note.id) return;
+          if (e.target !== td || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || this.editingId !== note.id) return;
           e.preventDefault();
           this.focusTableCell(note, r, c);
         });
@@ -205,7 +205,7 @@ export const tableNoteMethods = {
     this.applyTableFills(table, note);
     // 여러 칸 고르기 — 다시 그려도 고른 칸 그대로 (표 크기 안으로)
     const sel = this.tableSelFor(note);
-    if (sel) this.setTableSel(note, sel.r0, sel.c0, sel.r1, sel.c1);
+    if (sel) this.setTableSel(note, sel.r0, sel.c0, sel.r1, sel.c1, sel.extra);
     this.paintTableSel(note, table);
     table.addEventListener('mousedown', (e) => this.startTableCellSelect(e, note, table));
     // 고른 칸 위 우클릭 → 서식 막대 (고른 칸 밖이면 고르기를 풀고 보통대로)
@@ -214,8 +214,7 @@ export const tableNoteMethods = {
       const td = now && e.target.closest('td');
       if (!td) return;
       const p = this.tableCellOf(td);
-      const R = this.tableSelRect(now);
-      if (p.r < R.r0 || p.r > R.r1 || p.c < R.c0 || p.c > R.c1) {
+      if (!this.tableSelHas(now, p.r, p.c)) {
         this.clearTableSel();
         return;
       }
@@ -734,6 +733,8 @@ export const tableNoteMethods = {
 
   // ---- 여러 칸 고르기 (수정 중) ----
   //   칸에서 누른 채 다른 칸으로 끌면 네모로 고름 · Shift+누르기도 — 고른 칸은 파랗게 (table-note.css .cell-selected)
+  //   Ctrl+누르기: 떨어진 칸을 하나씩 더하거나 뺌 (Ctrl+끌기는 네모를 더함) — tableSel.extra ("행,열" 모음, 네모 밖에 더한 칸)
+  //     비우기 · 서식 · 칸 색 · 한 칸 붙여넣기는 고른 칸마다, 복사는 감싸는 네모로 (안 고른 칸은 빈칸), 칸 합치기는 붙은 네모일 때만
   //   고른 채: 우클릭 → 서식 막대 (고른 칸 글 전체에 · 열 너비 같게 · 행 높이 같게 · 칸 비우기)
   //            Delete · Backspace 비우기 · Ctrl+C · X 복사 · 잘라내기 (탭 · 줄 — 엑셀 · 한글과 주고받음) · Ctrl+V 붙여넣기
   //            Ctrl+B · I · U 서식 · Ctrl+A 모든 칸 · Shift+화살표 늘리기 · 화살표 · Esc · Enter 칸 하나로 · 글자를 치면 그 칸을 새로
@@ -750,12 +751,55 @@ export const tableNoteMethods = {
   },
 
   // 고르기 (r0, c0) 시작 칸 → (r1, c1) 끝 칸 — 표 안으로 맞춤
-  setTableSel(note, r0, c0, r1, c1) {
+  //   extra: Ctrl 로 더한 칸 ("행,열" 모음) — 표 밖으로 나간 칸은 뺌
+  setTableSel(note, r0, c0, r1, c1, extra = null) {
     const rows = note.table.rows;
     const cr = (r) => Math.max(0, Math.min(rows.length - 1, r));
     const cc = (c) => Math.max(0, Math.min(rows[0].length - 1, c));
     this.tableSel = { id: note.id, r0: cr(r0), c0: cc(c0), r1: cr(r1), c1: cc(c1) };
+    const kept = extra ? [...extra].filter(k => {
+      const [r, c] = k.split(',').map(Number);
+      return r < rows.length && c < rows[0].length;
+    }) : [];
+    if (kept.length) this.tableSel.extra = new Set(kept);
     this.paintTableSel(note);
+  },
+
+  // 그 칸이 골라져 있는지 — 네모 안이거나 Ctrl 로 더한 칸 (합친 칸은 왼쪽 위 칸으로)
+  tableSelHas(sel, r, c) {
+    const R = this.tableSelRect(sel);
+    if (r >= R.r0 && r <= R.r1 && c >= R.c0 && c <= R.c1) return true;
+    if (!sel.extra) return false;
+    const note = this.notes.find(n => n.id === sel.id);
+    const m = note && this.mergeAt(note, r, c);
+    return sel.extra.has(m ? `${m.r},${m.c}` : `${r},${c}`);
+  },
+
+  // 고른 칸 모두 [{ r, c }] — 위에서 아래, 왼쪽에서 오른쪽 (합친 칸에 덮인 칸은 빼고 왼쪽 위 칸만)
+  tableSelList(note) {
+    const sel = this.tableSelFor(note);
+    if (!sel) return [];
+    const rows = note.table.rows;
+    const out = [];
+    for (let r = 0; r < rows.length; r++) for (let c = 0; c < rows[0].length; c++) {
+      const m = this.mergeAt(note, r, c);
+      if (m && (m.r !== r || m.c !== c)) continue;
+      if (this.tableSelHas(sel, r, c)) out.push({ r, c });
+    }
+    return out;
+  },
+
+  // 고른 칸을 모두 감싸는 네모 (Ctrl 로 더한 칸까지 — 합친 칸 전체로)
+  tableSelBounds(note) {
+    const sel = this.tableSelFor(note);
+    if (!sel) return null;
+    const R = { ...this.tableSelRect(sel) };
+    if (!sel.extra) return R;
+    this.tableSelList(note).forEach(({ r, c }) => {
+      R.r0 = Math.min(R.r0, r); R.r1 = Math.max(R.r1, r);
+      R.c0 = Math.min(R.c0, c); R.c1 = Math.max(R.c1, c);
+    });
+    return this.expandToMerges(note, R);
   },
 
   // 고른 칸 표시 (그려진 표에)
@@ -766,11 +810,10 @@ export const tableNoteMethods = {
     }
     if (!table) return;
     const sel = this.tableSelFor(note);
-    const R = sel ? this.tableSelRect(sel) : null;
     table.classList.toggle('cell-range', !!sel);
     table.querySelectorAll('td').forEach(td => {
       const { r, c } = this.tableCellOf(td);
-      td.classList.toggle('cell-selected', !!R && r >= R.r0 && r <= R.r1 && c >= R.c0 && c <= R.c1);
+      td.classList.toggle('cell-selected', !!sel && this.tableSelHas(sel, r, c));
     });
   },
 
@@ -790,11 +833,10 @@ export const tableNoteMethods = {
     const sel = this.tableSelFor(note);
     const el = document.getElementById(note.id);
     if (!sel || !el) return [];
-    const R = this.tableSelRect(sel);
     const out = [];
     el.querySelectorAll('.table-cell').forEach(ta => {
       const r = Number(ta.dataset.r), c = Number(ta.dataset.c);
-      if (r >= R.r0 && r <= R.r1 && c >= R.c0 && c <= R.c1) out.push({ ta, s: 0, e: ta.value.length, r, c });
+      if (this.tableSelHas(sel, r, c)) out.push({ ta, s: 0, e: ta.value.length, r, c });
     });
     return out;
   },
@@ -818,6 +860,10 @@ export const tableNoteMethods = {
     if (!e.target.closest('.table-cell')) e.stopPropagation();   // 칸 여백을 눌러도 쪽지가 끌려가지 않게 (수정 중)
     const at = this.tableCellOf(td);
     const sel = this.tableSelFor(note);
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      this.ctrlTableCellSelect(e, note, table, at);
+      return;
+    }
     if (e.shiftKey) {
       const active = document.activeElement;
       const from = sel ? { r: sel.r0, c: sel.c0 }
@@ -844,6 +890,49 @@ export const tableNoteMethods = {
         this.focusTableWrap(note);
       }
       if (!now || now.r1 !== p.r || now.c1 !== p.c) this.setTableSel(note, at.r, at.c, p.r, p.c);
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  },
+
+  // Ctrl+누르기 — 고른 칸(아직 없으면 커서가 있던 칸)에 그 칸을 더하거나, 이미 골라져 있으면 뺌. 누른 채 끌면 네모를 더함
+  ctrlTableCellSelect(e, note, table, at) {
+    e.preventDefault();
+    e.stopPropagation();                                          // 쪽지의 Ctrl+누르기(여러 쪽지 고르기 · 끌기)로 가지 않게
+    const keys = new Set(this.tableSelList(note).map(p => `${p.r},${p.c}`));
+    const active = document.activeElement;
+    if (!keys.size && active && active.classList && active.classList.contains('table-cell')
+      && active.closest('.sticky-note') === document.getElementById(note.id)) {
+      keys.add(`${active.dataset.r},${active.dataset.c}`);        // 커서가 있던 칸부터
+    }
+    const key = `${at.r},${at.c}`;
+    if (keys.has(key)) {                                          // 이미 고른 칸 → 뺌
+      keys.delete(key);
+      if (!keys.size) {
+        this.clearTableSel();
+        this.focusTableCell(note, at.r, at.c);
+        return;
+      }
+      const [r, c] = [...keys].pop().split(',').map(Number);
+      this.setTableSel(note, r, c, r, c, keys);
+      this.focusTableWrap(note);
+      this.redrawTableBar(note);
+      return;
+    }
+    this.setTableSel(note, at.r, at.c, at.r, at.c, keys);
+    this.focusTableWrap(note);
+    this.redrawTableBar(note);
+    const move = (ev) => {
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const td2 = hit && hit.closest ? hit.closest('td') : null;
+      if (!td2 || !table.contains(td2)) return;
+      const p = this.tableCellOf(td2);
+      const now = this.tableSelFor(note);
+      if (now && (now.r1 !== p.r || now.c1 !== p.c)) this.setTableSel(note, at.r, at.c, p.r, p.c, keys);
     };
     const up = () => {
       document.removeEventListener('mousemove', move);
@@ -886,7 +975,7 @@ export const tableNoteMethods = {
     } else if (arrows[key]) {
       e.preventDefault();
       const [dr, dc] = arrows[key];
-      if (e.shiftKey) this.setTableSel(note, sel.r0, sel.c0, sel.r1 + dr, sel.c1 + dc);
+      if (e.shiftKey) this.setTableSel(note, sel.r0, sel.c0, sel.r1 + dr, sel.c1 + dc, sel.extra);
       else {
         const r = Math.max(0, Math.min(rows.length - 1, sel.r1 + dr));
         const c = Math.max(0, Math.min(rows[0].length - 1, sel.c1 + dc));
@@ -914,20 +1003,15 @@ export const tableNoteMethods = {
 
   // 고른 칸 비우기 (글 · 서식) — 되돌리기 한 단계
   clearTableCells(note) {
-    const sel = this.tableSelFor(note);
-    if (!sel) return;
-    const R = this.tableSelRect(sel);
+    const list = this.tableSelList(note);
+    if (!list.length) return;
     const t = note.table;
-    let any = false;
-    for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) {
-      if (t.rows[r][c] || (t.spans && t.spans[r][c])) any = true;
-    }
-    if (!any) return;
+    if (!list.some(({ r, c }) => t.rows[r][c] || (t.spans && t.spans[r][c]))) return;
     this.record();
-    for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) {
+    list.forEach(({ r, c }) => {
       t.rows[r][c] = '';
       if (t.spans) t.spans[r][c] = null;
-    }
+    });
     if (t.spans && !t.spans.some(row => row.some(Boolean))) delete t.spans;
     this.redrawTableKeepSel(note);
   },
@@ -936,10 +1020,14 @@ export const tableNoteMethods = {
   tableSelText(note) {
     const sel = this.tableSelFor(note);
     if (!sel) return '';
-    const R = this.tableSelRect(sel);
+    const R = this.tableSelBounds(note);
     const q = (v) => (/[\t\n"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const lines = [];
-    for (let r = R.r0; r <= R.r1; r++) lines.push(note.table.rows[r].slice(R.c0, R.c1 + 1).map(q).join('\t'));
+    for (let r = R.r0; r <= R.r1; r++) {
+      const cells = [];
+      for (let c = R.c0; c <= R.c1; c++) cells.push(this.tableSelHas(sel, r, c) ? q(note.table.rows[r][c]) : '');   // 안 고른 칸은 빈칸
+      lines.push(cells.join('\t'));
+    }
     return lines.join('\n');
   },
 
@@ -955,11 +1043,11 @@ export const tableNoteMethods = {
   pasteTableGrid(note, grid) {
     const sel = this.tableSelFor(note);
     if (!sel || !Array.isArray(grid) || !grid.some(g => g.length)) return;
-    const R = this.tableSelRect(sel);
+    const R = this.tableSelBounds(note);
     const t = note.table;
     this.record();
     if (grid.length === 1 && grid[0].length === 1) {
-      for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) this.setTableCellText(note, r, c, grid[0][0]);
+      this.tableSelList(note).forEach(({ r, c }) => this.setTableCellText(note, r, c, grid[0][0]));
     } else {
       const needRows = Math.min(MAX_ROWS, R.r0 + grid.length);
       const needCols = Math.min(MAX_COLS, R.c0 + Math.max(...grid.map(g => g.length)));
@@ -1061,12 +1149,13 @@ export const tableNoteMethods = {
 
   tableBarInfo(note) {
     const sel = this.tableSelFor(note);
-    const R = sel ? this.tableSelRect(sel) : null;
+    const R = sel ? this.tableSelBounds(note) : null;
+    const apart = !!(sel && sel.extra);                          // Ctrl 로 떨어진 칸을 고름 — 합치기는 못 함
     return {
       refresh: () => this.tableBarInfo(note),
       fills: { colors: CELL_FILLS, current: this.tableSelFill(note), set: (hex) => this.setTableFill(note, hex) },
       actions: [
-        { label: 'table.merge', disabled: !R || !this.canMergeTable(note, R), run: () => this.mergeTableCells(note) },
+        { label: 'table.merge', disabled: !R || apart || !this.canMergeTable(note, R), run: () => this.mergeTableCells(note) },
         { label: 'table.unmerge', disabled: !R || !this.rangeHasMerge(note, R), run: () => this.unmergeTableCells(note) },
         { label: 'table.equalCols', disabled: !R || R.c0 === R.c1, run: () => this.equalizeTableCols(note, R.c0, R.c1) },
         { label: 'table.equalRows', disabled: !R || R.r0 === R.r1, run: () => this.equalizeTableRows(note, R.r0, R.r1) },
@@ -1098,28 +1187,23 @@ export const tableNoteMethods = {
 
   // 고른 칸의 색 — hex 가 없으면 뺌 (되돌리기 한 단계)
   setTableFill(note, hex) {
-    const sel = this.tableSelFor(note);
-    if (!sel) return;
-    const R = this.tableSelRect(sel);
+    const list = this.tableSelList(note);
+    if (!list.length) return;
     const t = note.table;
     this.record();
     if (!t.fills) t.fills = t.rows.map(row => row.map(() => null));
-    for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) t.fills[r][c] = hex || null;
+    list.forEach(({ r, c }) => { t.fills[r][c] = hex || null; });
     if (!t.fills.some(row => row.some(Boolean))) delete t.fills;
     this.redrawTableKeepSel(note);
   },
 
   // 고른 칸이 모두 같은 색이면 그 색 (막대에 표시)
   tableSelFill(note) {
-    const sel = this.tableSelFor(note);
-    if (!sel) return null;
-    const R = this.tableSelRect(sel);
+    const list = this.tableSelList(note);
+    if (!list.length) return null;
     const f = note.table.fills;
-    const first = f ? f[R.r0][R.c0] : null;
-    for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) {
-      if ((f ? f[r][c] : null) !== first) return null;
-    }
-    return first;
+    const first = f ? f[list[0].r][list[0].c] : null;
+    return list.every(({ r, c }) => (f ? f[r][c] : null) === first) ? first : null;
   },
 
   // 우클릭 › 표 › 칸 색 바꾸기 — 누른 칸 하나를 골라 서식 막대를 그 칸 옆에
@@ -1176,7 +1260,7 @@ export const tableNoteMethods = {
 
   mergeTableCells(note) {
     const sel = this.tableSelFor(note);
-    if (!sel) return;
+    if (!sel || sel.extra) return;                                  // 떨어진 칸은 합치지 않음
     const R = this.tableSelRect(sel);
     if (!this.canMergeTable(note, R)) return;
     const t = note.table;

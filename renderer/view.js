@@ -116,11 +116,13 @@ export const viewMethods = {
   },
 
   // 지금 보이는 화면 — 화면 왼쪽 위에 오는 캔버스 자리 x · y 와 배율 (원점 · 저장한 자리가 이 모양)
+  //   배율은 소수 넷째 자리까지 — 예전에는 둘째 자리(86%)로 잘라서, 그 자리로 가면 실제 배율(85.7%)과 달라
+  //   자리 바탕 사진(vw · vh 는 실제 배율로 잰 넓이)이 화면보다 조금 크거나 작게 깔렸음
   //   vw · vh: 그 화면의 넓이 (월드 px — 저장한 자리 바탕 사진이 깔리는 넓이, background.js)
   currentView() {
     const round = (v, d) => Math.round(v * d) / d;
     return {
-      x: round(-this.panX / this.zoom, 10), y: round(-this.panY / this.zoom, 10), zoom: round(this.zoom, 100),
+      x: round(-this.panX / this.zoom, 10), y: round(-this.panY / this.zoom, 10), zoom: round(this.zoom, 10000),
       vw: round(this.viewWidth / this.zoom, 10), vh: round(this.viewHeight / this.zoom, 10),
     };
   },

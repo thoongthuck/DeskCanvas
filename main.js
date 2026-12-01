@@ -859,6 +859,25 @@ function claimKeyboard() {
 }
 ipcMain.on('canvas-pressed', claimKeyboard);
 
+// 바탕화면이 보이면 누르지 않아도 키보드를 캔버스로 — 다른 창을 쓰다 와서 단축키를 누르려면 먼저 캔버스를 눌러야 하던 것
+//   0.4초마다 다리 deskkey (native/desktop-bridge.cs DeskKey): 맨 앞 창이 바탕화면 (Win+D) 이거나,
+//   쓰는 창이 없고 (모두 닫거나 내림) 마우스가 캔버스 위일 때만 가져옴 — 다른 프로그램을 쓰는 중이면 손대지 않음
+//   묻지 않는 때: 캔버스가 다 가려짐 (화면이 hidden 으로 알림) · 절전 · 앞으로 꺼내 둠 · 탐색기 메뉴 · 고르는 창
+const deskKey = { busy: false, last: '' };
+async function pollDeskKey() {
+  if (deskKey.busy || !wallpaper.embedded || wallpaper.moving || !wallpaper.bridge || wallpaper.dialogOpen
+    || shellMenuOpen || sleep.asleep || sleep.hidden || !mainWindow || mainWindow.isDestroyed()) return;
+  deskKey.busy = true;
+  try {
+    const reply = await bridgeCall(`deskkey ${windowHandle()}`, 3000);
+    const took = /^(ok|fail)\b/.test(reply) && !reply.startsWith('ok already') ? reply : '';
+    if (took && took !== deskKey.last) logLine(`바탕화면이 보여 키보드를 캔버스로: ${took}`);
+    deskKey.last = took;
+  } finally {
+    deskKey.busy = false;
+  }
+}
+
 // ================ 절전 — 오래 가려져 있으면 캔버스 화면을 내려놓음 (설정 › 일반 › 가려져 있을 때 절전) ================
 // 캔버스는 바탕화면이라 거의 늘 다른 창에 가려져 있음 → 다 가려진 채로 정한 시간(기본 5분)이 지나면
 //   저장 → 바탕화면 층 사진(mirror)을 새로 찍음 → 캔버스 창 · 우클릭 메뉴 창을 닫아 화면 · GPU 메모리를 돌려줌
@@ -2998,6 +3017,7 @@ app.on('ready', () => {
     logLine(popOutKey ? `앞으로 꺼내기 단축키: ${popOutKey}` : `앞으로 꺼내기 단축키를 못 잡음 (${POP_OUT_KEYS.join(' · ')} 모두 다른 프로그램이 씀)`);
     setInterval(keepOnDesktop, 5000);
     setInterval(keepMenuReady, 5000);             // 바탕 우클릭 메뉴를 미리 만들어 둠 (다리가 준비되면 · 10분마다 새로)
+    setInterval(pollDeskKey, 400);                // 바탕화면이 보이면 키보드를 캔버스로 (위 pollDeskKey)
   }
   createTray();
   createWindow();

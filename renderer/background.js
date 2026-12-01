@@ -325,11 +325,14 @@ export const backgroundMethods = {
 
   // ---- 저장한 자리 바탕 사진 ----
   // 그 자리 넓이 (월드 네모) — 저장할 때의 창 크기 (예전에 저장한 자리는 지금 창 크기로)
+  //   그 자리로 가면 화면에 딱 맞게 — 저장한 넓이 × 배율이 지금 창 크기와 2% 안으로 같으면 (같은 화면에서 저장)
+  //   지금 창 크기 ÷ 배율로 (예전에 배율을 둘째 자리로 잘라 저장한 자리는 넓이가 조금 어긋나 있음 — view.js currentView)
   spotRect(spot) {
+    const fit = (saved, view) => (saved > 0 && Math.abs(saved * spot.zoom / view - 1) > 0.02 ? saved : view / spot.zoom);
     return {
       x: spot.x, y: spot.y,
-      width: spot.vw || this.viewWidth / spot.zoom,
-      height: spot.vh || this.viewHeight / spot.zoom,
+      width: fit(spot.vw, this.viewWidth),
+      height: fit(spot.vh, this.viewHeight),
     };
   },
 

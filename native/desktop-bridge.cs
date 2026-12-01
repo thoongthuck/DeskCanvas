@@ -95,6 +95,7 @@ public class DesktopBridge : Form {
   [DllImport("user32.dll")] static extern IntPtr SetWindowLongPtrW(IntPtr hwnd, int index, IntPtr value);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref BridgePoint p);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
@@ -270,6 +271,7 @@ public class DesktopBridge : Form {
       case "lift": return Lift(long.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5]), p.Length > 6 && p[6] == "behind");
       case "plain": return Plain(long.Parse(p[1]));
       case "focus": return FocusCanvas(long.Parse(p[1]));
+      case "deskkey": return DeskKey(long.Parse(p[1]));
       case "check": return Check(long.Parse(p[1]));
       case "menu": return ShellMenu(p.Length > 1 ? p[1] : "", true);
       case "menutest": return ShellMenu(p.Length > 1 ? p[1] : "", false);
@@ -454,6 +456,42 @@ public class DesktopBridge : Form {
     if (attached) AttachThreadInput(self, tid, false);
     GetGUIThreadInfo(tid, ref info);
     return (info.hwndFocus == hwnd ? "ok" : "fail") + " focus=" + Cls(info.hwndFocus) + " attached=" + attached;
+  }
+
+  // 바탕화면이 보이면 누르지 않아도 키보드를 캔버스로 (main.js 가 0.4초마다) — 다른 프로그램을 쓰는 중이면 손대지 않음
+  //   desk : 맨 앞 창이 바탕화면 ('바탕 화면 보기' Win+D · 작업 표시줄 끝 단추)
+  //   hover: 쓰는 창이 없고 (맨 앞 창이 없음 · 작업 표시줄 · 최소화된 창) 마우스가 캔버스 위 — 창을 모두 닫거나 내렸을 때
+  //   그 밖 (메모장 · 브라우저 · 시작 메뉴 · 검색 · 우리 설정 창 등이 맨 앞) → "skip" (키보드를 빼앗지 않음)
+  static string DeskKey(long h) {
+    IntPtr hwnd = new IntPtr(h);
+    if (!IsWindow(hwnd)) return "fail gone";
+    uint tid = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+    var info = new GUITHREADINFO();
+    info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    if (GetGUIThreadInfo(tid, ref info) && info.hwndFocus == hwnd) return "ok already";
+    IntPtr root = GetAncestor(hwnd, GA_ROOT);
+    IntPtr fg = GetForegroundWindow();
+    string fgCls = fg == IntPtr.Zero ? "" : Cls(GetAncestor(fg, GA_ROOT));
+    string why;
+    if (fgCls == "Progman" || fgCls == "WorkerW") {
+      why = "desk";
+    } else {
+      bool idle = fg == IntPtr.Zero || fgCls == "Shell_TrayWnd" || fgCls == "Shell_SecondaryTrayWnd"
+        || IsIconic(fg) || !IsWindowVisible(fg);
+      if (!idle) return "skip foreground=" + fgCls;
+      BridgePoint pt;
+      GetCursorPos(out pt);
+      if (GetAncestor(WindowFromPoint(pt), GA_ROOT) != root) return "skip cursor";
+      why = "hover";
+    }
+    if (fg != root) {                                             // 바탕화면 창을 맨 앞 창으로 — 바탕화면 빈 곳을 누른 것과 같음
+      uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;
+      uint self = GetCurrentThreadId();
+      bool attached = fgThread != 0 && fgThread != self && AttachThreadInput(self, fgThread, true);
+      SetForegroundWindow(root);
+      if (attached) AttachThreadInput(self, fgThread, false);
+    }
+    return FocusCanvas(h) + " " + why;
   }
 
   // 그 넓이(화면 픽셀) 가운데 바탕화면이 보이는 몫 (천분율) — 격자 점마다 맨 위 창이 바탕화면 창(Progman · WorkerW 와 그 안)인지
