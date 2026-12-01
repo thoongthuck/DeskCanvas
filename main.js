@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, nativeImage, screen, net, globalShortcut, Tray, Menu, session, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, nativeImage, screen, net, globalShortcut, Tray, Menu, session, nativeTheme, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL, fileURLToPath } = require('url');
@@ -862,14 +862,17 @@ ipcMain.on('canvas-pressed', claimKeyboard);
 // 바탕화면이 보이면 누르지 않아도 키보드를 캔버스로 — 다른 창을 쓰다 와서 단축키를 누르려면 먼저 캔버스를 눌러야 하던 것
 //   0.4초마다 다리 deskkey (native/desktop-bridge.cs DeskKey): 맨 앞 창이 바탕화면 (Win+D) 이거나,
 //   쓰는 창이 없고 (모두 닫거나 내림) 마우스가 캔버스 위일 때만 가져옴 — 다른 프로그램을 쓰는 중이면 손대지 않음
-//   묻지 않는 때: 캔버스가 다 가려짐 (화면이 hidden 으로 알림) · 절전 · 앞으로 꺼내 둠 · 탐색기 메뉴 · 고르는 창
+//   방법 1 (바탕화면 바로 위에 붙잡기) · 방법 2 (바탕화면 층에 넣기) 둘 다 — 방법 1 은 캔버스 창을 맨 앞 창으로만
+//   묻지 않는 때: 캔버스가 다 가려짐 (화면이 hidden 으로 알림) · 이미 키보드가 캔버스 · 절전 · 앞으로 꺼내 둠 · 탐색기 메뉴 · 고르는 창
 const deskKey = { busy: false, last: '' };
 async function pollDeskKey() {
-  if (deskKey.busy || !wallpaper.embedded || wallpaper.moving || !wallpaper.bridge || wallpaper.dialogOpen
+  const pinned = wallpaper.pinned && !wallpaper.front;
+  if (deskKey.busy || !(pinned || wallpaper.embedded) || wallpaper.moving || !wallpaper.bridge || wallpaper.dialogOpen
     || shellMenuOpen || sleep.asleep || sleep.hidden || !mainWindow || mainWindow.isDestroyed()) return;
+  if (pinned && mainWindow.isFocused()) return;
   deskKey.busy = true;
   try {
-    const reply = await bridgeCall(`deskkey ${windowHandle()}`, 3000);
+    const reply = await bridgeCall(`deskkey ${windowHandle()}${pinned ? ' pinned' : ''}`, 3000);
     const took = /^(ok|fail)\b/.test(reply) && !reply.startsWith('ok already') ? reply : '';
     if (took && took !== deskKey.last) logLine(`바탕화면이 보여 키보드를 캔버스로: ${took}`);
     deskKey.last = took;
@@ -907,10 +910,81 @@ ipcMain.on('canvas-visibility', (event, hidden) => {
   if (sleep.hidden) {
     sleep.since = Date.now();
     scheduleSleep();
+    scheduleGpuTrim();
   } else {
     clearTimeout(sleep.timer);
+    clearTimeout(gpuTrim.timer);
   }
 });
+
+// 가려진 동안 GPU 메모리 돌려받기 — 저장한 자리 · 원점을 오가거나 크게 확대하면 화면 조각 · 그래픽 드라이버 몫이 늘어
+//   GPU 프로세스가 300 → 900MB 넘게 커지고, 크로미움은 그것을 거의 돌려주지 않음 (예전 버전도 같음)
+//   → 캔버스가 다 가려진 지 30초가 지나고 GPU 프로세스가 400MB 넘게 쥐고 있으면 GPU 프로세스만 끝냄
+//   크로미움이 바로 새로 띄우고, 다시 보일 때 그림 (가려져 있어 바뀌는 순간은 안 보임). 절전(5분)보다 먼저 · 가볍게
+//   안 하는 때: 소리가 나는 중 (영상 · 웹 페이지 쪽지) · 이미 절전 · 끄는 중
+//   (GPU 메모리 한도 force-gpu-mem-available-mb 는 화면 조각이 모자라 비거나 깜빡여서 쓰지 않음 — 아래 commandLine 설명)
+const GPU_TRIM_AFTER = 30 * 1000;
+const GPU_TRIM_MB = 400;
+const gpuTrim = { timer: null };
+function scheduleGpuTrim() {
+  clearTimeout(gpuTrim.timer);
+  gpuTrim.timer = setTimeout(trimGpu, GPU_TRIM_AFTER);
+}
+function trimGpu() {
+  if (!sleep.hidden || sleep.asleep || quitting || process.platform !== 'win32' || anyAudible()) return;
+  const gpu = app.getAppMetrics().find(m => m.type === 'GPU');
+  const mb = gpu ? Math.round(gpu.memory.privateBytes / 1024) : 0;
+  if (!gpu || mb < GPU_TRIM_MB) return;
+  try {
+    process.kill(gpu.pid);
+    logLine(`가려진 동안 GPU 프로세스 다시 시작 (${mb}MB)`);
+  } catch (err) {
+    logLine(`GPU 프로세스를 못 끝냄: ${err && err.message}`);
+  }
+}
+if (process.env.DESKCANVAS_TEST) global.__deskCanvasGpuTrim = { trimGpu, gpuTrim };
+
+// 보이는 동안 GPU 메모리 돌려받기 (방법 1 — 바탕화면 바로 위에 붙잡은 캔버스)
+//   창이 없는 바탕화면에서 저장한 자리 · 원점을 오가면 GPU 프로세스가 300 → 960MB 로 늘고, 보이는 동안은 돌려주지 않음
+//   크로미움은 창이 숨으면 화면 조각을 버려 바로 줄어듦 (시험: 0.3초 숨겼다 보이면 964 → 445MB, 다시 그린 그림은 그대로)
+//   → 5초마다 보고: 손을 안 댄 지 8초 · GPU 프로세스가 550MB 넘음 → 바탕화면 층 사진(mirror)을 지금 모습으로 새로 찍은 뒤
+//     캔버스 창을 0.3초 숨겼다가 다시 보임. 그동안은 같은 자리의 사진이 보여 거의 티가 안 남 (사진은 절반 해상도)
+//   쌓임 순서는 모듈이 지킴 (숨겼다 보여도 바탕화면 바로 위 · 바탕화면 보기 중이면 맨 위 그대로). 키보드는 원래대로 돌려줌
+//   안 하는 때: 방법 2 · 앞으로 꺼냄 · 가려짐(그때는 크로미움이 스스로 줄임) · 절전 · 글 쓰는 중 · 설정 창 · 메뉴 · 고르는 창 · 소리
+const GPU_REFRESH_MB = 550;
+const GPU_REFRESH_IDLE = 8;           // 초 — 마우스 · 키보드를 안 쓴 시간 (윈도우 전체)
+const GPU_REFRESH_HIDE_MS = 300;
+const gpuRefresh = { busy: false };
+async function refreshGpu({ force = false } = {}) {
+  if (gpuRefresh.busy || quitting || process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed()) return 'skip';
+  if (!wallpaper.pinned || wallpaper.front || wallpaper.moving || sleep.asleep || (sleep.hidden && !force)) return 'skip state';
+  if (wallpaper.holds.size || wallpaper.dialogOpen || shellMenuOpen || !mirror.ready) return 'skip busy';
+  if (!force && powerMonitor.getSystemIdleTime() < GPU_REFRESH_IDLE) return 'skip active';
+  const gpu = app.getAppMetrics().find(m => m.type === 'GPU');
+  const mb = gpu ? Math.round(gpu.memory.privateBytes / 1024) : 0;
+  if (!force && mb < GPU_REFRESH_MB) return 'skip small';
+  if (anyAudible()) return 'skip audio';
+  gpuRefresh.busy = true;
+  try {
+    clearTimeout(mirror.timer);
+    while (mirror.busy) await new Promise(r => setTimeout(r, 50));
+    await updateMirror();                           // 숨긴 동안 보일 사진 — 지금 모습으로
+    if (!mainWindow || mainWindow.isDestroyed() || sleep.asleep || !wallpaper.pinned || wallpaper.front) return 'skip changed';
+    if (!force && powerMonitor.getSystemIdleTime() < GPU_REFRESH_IDLE) return 'skip active';   // 찍는 사이 손을 댐
+    const win = mainWindow;
+    const hadFocus = win.isFocused();
+    win.hide();
+    await new Promise(r => setTimeout(r, GPU_REFRESH_HIDE_MS));
+    if (win.isDestroyed()) return 'gone';
+    win.showInactive();
+    if (hadFocus) win.focus();
+    logLine(`보이는 동안 GPU 메모리 돌려받기: 캔버스를 ${GPU_REFRESH_HIDE_MS / 1000}초 숨겼다 보임 (${mb}MB)`);
+    return `ok ${mb}`;
+  } finally {
+    gpuRefresh.busy = false;
+  }
+}
+if (process.env.DESKCANVAS_TEST) global.__deskCanvasGpuRefresh = { refreshGpu };
 
 // 소리가 나는지 — 캔버스(쪽지 속 유튜브 재생기 포함) · 웹 페이지 쪽지
 function anyAudible() {
@@ -1786,9 +1860,15 @@ function createWindow() {
     showOnTop();
   });
 
-  // 개발 모드에서 DevTools 열기
-  if (process.argv.includes('--dev')) {
-    mainWindow.webContents.openDevTools();
+  // 개발자 도구 — 켤 때 저절로 열지 않고 F12 로 열고 닫음 (npm run dev 의 --dev · 설치하지 않고 돌린 앱에서만)
+  //   예전에는 --dev 로 켜면 처음부터 열려 캔버스 옆에 개발자 도구 창이 떴음
+  if (process.argv.includes('--dev') || !app.isPackaged) {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'F12' && !input.control && !input.alt && !input.shift) {
+        event.preventDefault();
+        mainWindow.webContents.toggleDevTools();
+      }
+    });
   }
 
   // 다른 창이 활성화되면 이 창을 뒤로 보내기 (종료 X) — 앞에 꺼내 둔 캔버스는 다시 바탕화면 층으로
@@ -3018,6 +3098,7 @@ app.on('ready', () => {
     setInterval(keepOnDesktop, 5000);
     setInterval(keepMenuReady, 5000);             // 바탕 우클릭 메뉴를 미리 만들어 둠 (다리가 준비되면 · 10분마다 새로)
     setInterval(pollDeskKey, 400);                // 바탕화면이 보이면 키보드를 캔버스로 (위 pollDeskKey)
+    setInterval(refreshGpu, 5000);                // 보이는 동안 GPU 메모리 돌려받기 (위 refreshGpu)
   }
   createTray();
   createWindow();

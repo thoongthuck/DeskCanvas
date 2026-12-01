@@ -24,14 +24,21 @@
   height: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  border-style: hidden;           /* 바깥 테두리는 숨김 (겹친 선 가운데 hidden 이 이김) */
 }
+/* 안쪽 선은 칸 오른쪽 · 아래에 그림자로 — 테두리(border)로 그리면 화면을 줄였을 때 선이 화면 1픽셀보다 얇아질 수 없어
+   행마다 조금씩 두꺼워지고 (0.15배면 0.15px → 1px) 행이 많은 표가 쭉 길어졌음. 그림자는 칸 크기에 들어가지 않음
+   맨 오른쪽 열 · 맨 아래 행(합친 칸이 거기까지 닿는 것도)은 선 없이 — table-note.js markTableEdges 가 edge-r · edge-b */
 .note-table td {
+  --line-r: var(--line-color);
+  --line-b: var(--line-color);
   background: var(--cell-fill, transparent);   /* 칸 색 (table-note.js applyTableFills) */
-  border: calc(1px * var(--z)) solid var(--line-color);
+  border: none;
+  box-shadow: inset calc(-1 * max(0.5px, 1px * var(--z))) 0 0 0 var(--line-r), inset 0 calc(-1 * max(0.5px, 1px * var(--z))) 0 0 var(--line-b);
   padding: calc(4px * var(--z)) calc(6px * var(--z));
   vertical-align: top;
 }
+.note-table td.edge-r { --line-r: transparent; }
+.note-table td.edge-b { --line-b: transparent; }
 .note-table tr:first-child td {
   background: var(--cell-fill, color-mix(in srgb, var(--ink) 6%, transparent));
 }

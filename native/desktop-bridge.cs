@@ -151,6 +151,10 @@ public class DesktopBridge : Form {
     public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
     public RECT rcCaret;
   }
+  // 빈 마우스 입력 하나 (움직임 · 단추 없음) — DeskKey 가 맨 앞 창을 바꿀 수 있게 (아래 설명)
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSEINPUT mi; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint count, INPUT[] inputs, int size);
 
   const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
   const long WS_CHILD = 0x40000000L, WS_POPUP = 0x80000000L;
@@ -271,7 +275,7 @@ public class DesktopBridge : Form {
       case "lift": return Lift(long.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5]), p.Length > 6 && p[6] == "behind");
       case "plain": return Plain(long.Parse(p[1]));
       case "focus": return FocusCanvas(long.Parse(p[1]));
-      case "deskkey": return DeskKey(long.Parse(p[1]));
+      case "deskkey": return DeskKey(long.Parse(p[1]), p.Length > 2 && p[2] == "pinned");
       case "check": return Check(long.Parse(p[1]));
       case "menu": return ShellMenu(p.Length > 1 ? p[1] : "", true);
       case "menutest": return ShellMenu(p.Length > 1 ? p[1] : "", false);
@@ -462,15 +466,17 @@ public class DesktopBridge : Form {
   //   desk : 맨 앞 창이 바탕화면 ('바탕 화면 보기' Win+D · 작업 표시줄 끝 단추)
   //   hover: 쓰는 창이 없고 (맨 앞 창이 없음 · 작업 표시줄 · 최소화된 창) 마우스가 캔버스 위 — 창을 모두 닫거나 내렸을 때
   //   그 밖 (메모장 · 브라우저 · 시작 메뉴 · 검색 · 우리 설정 창 등이 맨 앞) → "skip" (키보드를 빼앗지 않음)
-  static string DeskKey(long h) {
+  //   pinned: 바탕화면 바로 위에 붙잡은 캔버스 (방법 1 — 보통 창) → 그 창을 맨 앞 창으로만 (누른 것과 같음, 자리는 모듈이 바탕화면 위로 지킴)
+  static string DeskKey(long h, bool pinned) {
     IntPtr hwnd = new IntPtr(h);
     if (!IsWindow(hwnd)) return "fail gone";
+    IntPtr fg = GetForegroundWindow();
+    if (pinned && fg == hwnd) return "ok already";
     uint tid = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
     var info = new GUITHREADINFO();
     info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
-    if (GetGUIThreadInfo(tid, ref info) && info.hwndFocus == hwnd) return "ok already";
+    if (!pinned && GetGUIThreadInfo(tid, ref info) && info.hwndFocus == hwnd) return "ok already";
     IntPtr root = GetAncestor(hwnd, GA_ROOT);
-    IntPtr fg = GetForegroundWindow();
     string fgCls = fg == IntPtr.Zero ? "" : Cls(GetAncestor(fg, GA_ROOT));
     string why;
     if (fgCls == "Progman" || fgCls == "WorkerW") {
@@ -484,13 +490,18 @@ public class DesktopBridge : Form {
       if (GetAncestor(WindowFromPoint(pt), GA_ROOT) != root) return "skip cursor";
       why = "hover";
     }
-    if (fg != root) {                                             // 바탕화면 창을 맨 앞 창으로 — 바탕화면 빈 곳을 누른 것과 같음
+    if (fg != root) {                                             // 바탕화면 창(붙잡은 캔버스는 그 창)을 맨 앞 창으로 — 누른 것과 같음
       uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;
       uint self = GetCurrentThreadId();
       bool attached = fgThread != 0 && fgThread != self && AttachThreadInput(self, fgThread, true);
+      // 윈도우는 마지막 입력을 받지 않은 프로그램이 맨 앞 창을 바꾸지 못하게 막음 (그래서 늘 "fail foreground=Progman")
+      //   → 빈 마우스 입력(움직임 · 단추 없음)을 하나 보내 이 다리가 마지막 입력을 보낸 것이 되게 함 — PowerToys 도 쓰는 방법
+      //   바탕화면 · 작업 표시줄 · 최소화된 창만 맨 앞일 때라 다른 프로그램의 일을 끊지 않음
+      SendInput(1, new INPUT[] { new INPUT { type = 0 } }, Marshal.SizeOf(typeof(INPUT)));
       SetForegroundWindow(root);
       if (attached) AttachThreadInput(self, fgThread, false);
     }
+    if (pinned) return (GetForegroundWindow() == hwnd ? "ok" : "fail foreground=" + Cls(GetForegroundWindow())) + " " + why;
     return FocusCanvas(h) + " " + why;
   }
 

@@ -201,6 +201,7 @@ export const tableNoteMethods = {
         });
       });
     });
+    this.markTableEdges(table, note);
     this.applyTableSizes(table, note);
     this.applyTableFills(table, note);
     // 여러 칸 고르기 — 다시 그려도 고른 칸 그대로 (표 크기 안으로)
@@ -841,6 +842,16 @@ export const tableNoteMethods = {
     return out;
   },
 
+  // 맨 오른쪽 열 · 맨 아래 행에 닿는 칸 표시 — 그 쪽 안쪽 선을 그리지 않음 (table-note.css 그림자 선, 합친 칸도)
+  markTableEdges(table, note) {
+    const rows = note.table.rows.length, cols = note.table.rows[0].length;
+    table.querySelectorAll('td').forEach(td => {
+      const { r, c } = this.tableCellOf(td);
+      td.classList.toggle('edge-r', c + (td.colSpan || 1) >= cols);
+      td.classList.toggle('edge-b', r + (td.rowSpan || 1) >= rows);
+    });
+  },
+
   // 표 칸 자리 (그려진 td → 행 · 열 — 합친 칸은 왼쪽 위 칸)
   tableCellOf(td) {
     return { r: Number(td.dataset.r), c: Number(td.dataset.c) };
@@ -1350,6 +1361,7 @@ export const tableNoteMethods = {
         td.appendChild(cell);
       });
     });
+    this.markTableEdges(table, note);
     this.applyTableSizes(table, note);
     this.applyTableFills(table, note);
     const wrap = document.createElement('div');
