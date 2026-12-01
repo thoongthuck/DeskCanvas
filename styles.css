@@ -31,7 +31,10 @@ body {
 .canvas-bg-layer {
   display: none;
   position: fixed;
-  inset: 0;
+  left: var(--screen-x, 0px);          /* 화면에 고정: 화면 전체 (작업 표시줄 밑까지 — background.js screenFrame) */
+  top: var(--screen-y, 0px);
+  width: var(--screen-w, 100%);
+  height: var(--screen-h, 100%);
   z-index: -1;
   pointer-events: none;
   opacity: 0;
@@ -53,6 +56,9 @@ body.bg-photo .canvas-bg-layer { display: block; }
   background-position: center;
   background-repeat: no-repeat;
 }
+
+/* 원점 · 저장한 자리로 바로 옮기는 장면 — 그림자 등이 앞 배율에서 서서히 바뀌지 않게 (renderer/view.js jumpView) */
+html[data-jumping] #ui-layer *, html[data-jumping] #ui-layer *::before, html[data-jumping] #ui-layer *::after { transition: none !important; }
 
 #canvas-container {
   width: 100vw;

@@ -862,6 +862,7 @@ ipcMain.on('canvas-pressed', claimKeyboard);
 // 바탕화면이 보이면 누르지 않아도 키보드를 캔버스로 — 다른 창을 쓰다 와서 단축키를 누르려면 먼저 캔버스를 눌러야 하던 것
 //   0.4초마다 다리 deskkey (native/desktop-bridge.cs DeskKey): 맨 앞 창이 바탕화면 (Win+D) 이거나,
 //   쓰는 창이 없고 (모두 닫거나 내림) 마우스가 캔버스 위일 때만 가져옴 — 다른 프로그램을 쓰는 중이면 손대지 않음
+//   그 상태로 0.7초 넘게 지난 뒤 마우스를 움직이면 가져옴 (Win+D 순간에는 손대지 않음 — 버벅임 · 다시 눌러 되돌리기)
 //   방법 1 (바탕화면 바로 위에 붙잡기) · 방법 2 (바탕화면 층에 넣기) 둘 다 — 방법 1 은 캔버스 창을 맨 앞 창으로만
 //   묻지 않는 때: 캔버스가 다 가려짐 (화면이 hidden 으로 알림) · 이미 키보드가 캔버스 · 절전 · 앞으로 꺼내 둠 · 탐색기 메뉴 · 고르는 창
 const deskKey = { busy: false, last: '' };
@@ -1622,14 +1623,38 @@ async function wallpaperIsOurs(applied) {
   return !!image && pathKey(image) === pathKey(picture);
 }
 
+// 원점에서 보이는 바탕 그림 (renderer/background.js renderHomeWallpaper) — 앱 데이터 폴더에 wall-home-<내용>.jpg
+//   윈도우가 같은 경로면 새로 읽지 않을 수 있어 내용마다 이름을 달리 하고, 바꾼 뒤 옛것은 지움
+function writeHomeWallpaper(data) {
+  try {
+    const bytes = Buffer.from(data);
+    if (bytes.length < 100 || bytes.length > 40 * 1024 * 1024 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return '';
+    const hash = require('crypto').createHash('sha1').update(bytes).digest('hex').slice(0, 12);
+    const file = path.join(app.getPath('userData'), `wall-home-${hash}.jpg`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, bytes);
+    return file;
+  } catch (err) {
+    logLine(`원점 배경 그림 저장 실패: ${err && err.message}`);
+    return '';
+  }
+}
+function removeHomeWallpapers(keep) {
+  try {
+    const dir = app.getPath('userData');
+    fs.readdirSync(dir).filter(n => /^wall-home-[0-9a-f]+[.]jpg$/.test(n) && path.join(dir, n) !== keep)
+      .forEach(n => { try { fs.unlinkSync(path.join(dir, n)); } catch (_) {} });
+  } catch (_) {}
+}
+
 // on: 켜기 · 끄기, color: 캔버스 바탕색 (#RRGGBB), image: 사진 바탕 { url, fit } (renderer/background.js)
-//   사진이면 윈도우 배경 화면도 그 사진 · 같은 맞춤으로 (남는 곳은 바탕색). 캔버스와 함께 움직이는 사진은 바둑판식
+//   사진이면 윈도우 배경 화면도 그 사진 · 같은 맞춤으로 (남는 곳은 바탕색). 캔버스와 함께 움직이는 사진은 원점 모습 그림(image.data)
 const WALL_FIT = { fill: ['10', '0'], fit: ['6', '0'], stretch: ['2', '0'], center: ['0', '0'], tile: ['0', '1'] };   // WallpaperStyle · TileWallpaper
 function setDesktopBackground(on, color = null, image = null) {
   desktopBg.chain = desktopBg.chain.then(async () => {
     if (process.platform !== 'win32' || !startBridge()) return;
     let picture = '';
     try { picture = image && image.url ? fileURLToPath(image.url) : ''; } catch (_) { picture = ''; }
+    if (on && image && image.data) picture = writeHomeWallpaper(image.data) || picture;   // 원점 모습 (캔버스와 함께 움직이는 바탕)
     if (on && picture && fs.existsSync(picture) && /^#[0-9a-f]{6}$/i.test(String(color))) {
       const [style, tile] = WALL_FIT[image.fit] || WALL_FIT.fill;
       const key = `${picture}|${style}|${tile}|${color.toUpperCase()}`;
@@ -1642,7 +1667,10 @@ function setDesktopBackground(on, color = null, image = null) {
       const payload = Buffer.from([picture, style, tile, rgb].join('\n'), 'utf8').toString('base64');
       const reply = await bridgeCall(`wallrestore ${payload}`, 8000);
       logLine(`배경 화면을 캔버스 바탕 사진으로: ${path.basename(picture)} (${image.fit}) → ${reply}`);
-      if (reply.startsWith('ok')) desktopBg.applied = key;
+      if (reply.startsWith('ok')) {
+        desktopBg.applied = key;
+        removeHomeWallpapers(picture);
+      }
       return;
     }
     if (on && /^#[0-9a-f]{6}$/i.test(String(color))) {

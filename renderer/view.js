@@ -112,7 +112,36 @@ export const viewMethods = {
 
   // 멀리 갔다가 돌아올 때
   goHome() {
-    this.animateView(this.homeView());
+    this.jumpView(this.homeView());
+  },
+
+  // 원점 · 저장한 자리로 — 미끄러져 가지 않고 바로 옮김
+  //   예전에는 animateView 로 확대 · 축소하며 갔는데, 그동안 화면 전체를 여러 배율로 다시 그려 끊기고
+  //   오갈 때마다 그래픽 메모리가 쌓였음 (자리 1 ↔ 4 를 빠르게 36번: 244 → 850MB, 바로 옮기면 400MB 안)
+  //   옮기는 장면에는 CSS 전환도 끔 (styles.css data-jumping) — 사진 · 판 그림자가 앞 배율에서 새 배율로 서서히 바뀌며
+  //   중간 크기를 거듭 그려 메모리가 더 쌓였음. 서서히 나타나기도 안 함 (자리 바탕 사진이 옅어진 틈으로 밑 바탕이 비쳤음)
+  //   설정 › '이동 애니메이션' 을 켜면 예전처럼 미끄러지듯 (animateView)
+  jumpView(target) {
+    if (this.settings && this.settings.jumpAnimation) {
+      this.animateView(target);
+      return;
+    }
+    cancelAnimationFrame(this.viewAnim);
+    this.commitView();
+    this.keepViewDrawn(null);
+    if (this.zoom === target.zoom && this.panX === target.panX && this.panY === target.panY) return;
+    const root = document.documentElement;
+    root.dataset.jumping = '1';
+    this.zoom = target.zoom;
+    this.panX = target.panX;
+    this.panY = target.panY;
+    this.updateUIPositions();
+    this.draw();
+    this.scheduleSave({ system: true });
+    const jump = this.jumpCount = (this.jumpCount || 0) + 1;
+    const restore = () => { if (jump === this.jumpCount) delete root.dataset.jumping; };
+    requestAnimationFrame(() => requestAnimationFrame(restore));    // 새 모습이 그려진 뒤에 전환을 다시 켬
+    setTimeout(restore, 300);                                        // 가려져 장면이 안 그려질 때도
   },
 
   // 지금 보이는 화면 — 화면 왼쪽 위에 오는 캔버스 자리 x · y 와 배율 (원점 · 저장한 자리가 이 모양)
@@ -131,6 +160,7 @@ export const viewMethods = {
   setHomeHere() {
     const { x, y, zoom } = this.currentView();
     this.home = { x, y, zoom };
+    this.syncDesktopBackground();                    // 캔버스와 함께 움직이는 바탕: 윈도우 배경은 원점 모습 (background.js)
     this.scheduleSave();
     this.showToast(t('toast.homeSet'));
   },
@@ -143,7 +173,7 @@ export const viewMethods = {
       this.showToast(t('toast.spotEmpty', { n }));
       return;
     }
-    this.animateView({ zoom: h.zoom, panX: -h.x * h.zoom, panY: -h.y * h.zoom });
+    this.jumpView({ zoom: h.zoom, panX: -h.x * h.zoom, panY: -h.y * h.zoom });
   },
 
   saveSpot(n) {
@@ -178,6 +208,7 @@ export const viewMethods = {
   resetHome() {
     if (!this.home) return;
     this.home = null;
+    this.syncDesktopBackground();
     this.scheduleSave();
     this.showToast(t('toast.homeReset'));
   },

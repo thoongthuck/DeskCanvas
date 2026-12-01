@@ -142,6 +142,7 @@ export const storageMethods = {
     this.panX = typeof data.panX === 'number' ? data.panX : 0;
     this.panY = typeof data.panY === 'number' ? data.panY : 0;
     this.home = this.normalizeHome(data.home);
+    this.homeKnown = true;                           // 원점을 읽음 — 원점 모습 배경 화면을 만들 수 있음 (background.js)
     this.spots = this.normalizeSpots(data.spots);
     this.notes =(Array.isArray(data.notes) ? data.notes : []).map(n => this.normalizeNote(n));
     this.photos = (Array.isArray(data.photos) ? data.photos : []).map(p => this.normalizePhoto(p));
@@ -153,6 +154,7 @@ export const storageMethods = {
     this.renderAll();
     this.laidView = { zoom: this.zoom, panX: this.panX, panY: this.panY };   // 이 화면으로 배치함 (확대 미리 보기의 기준, view.js)
     this.draw();
+    if (this.settings && this.settings.bgMove === 'canvas') this.syncDesktopBackground();
   },
 
   // 앱을 켤 때

@@ -60,7 +60,12 @@ export const backgroundMethods = {
     body.classList.toggle('canvas-dark', look.dark);
     body.classList.toggle('bg-photo', look.kind === 'image');           // (canvas-photo 는 캔버스 위 사진 요소 이름이라 다른 이름)
     if (look.kind === 'image') {
-      const [size, repeat, pos] = look.move === 'canvas' ? ['auto', 'repeat', '0 0'] : FIT_CSS[look.fit] || FIT_CSS.fill;
+      let [size, repeat, pos] = look.move === 'canvas' ? ['auto', 'repeat', '0 0'] : FIT_CSS[look.fit] || FIT_CSS.fill;
+      const { w, h } = look.image;                     // 가운데 · 바둑판식은 윈도우처럼 사진 1픽셀 = 화면 1픽셀 (배율 200%면 절반 크기)
+      if (look.move !== 'canvas' && size === 'auto' && w > 0 && h > 0) {
+        const r = window.devicePixelRatio || 1;
+        size = `${w / r}px ${h / r}px`;
+      }
       body.style.setProperty('--canvas-bg-size', size);
       body.style.setProperty('--canvas-bg-repeat', repeat);
       body.style.setProperty('--canvas-bg-pos', pos);
@@ -76,14 +81,63 @@ export const backgroundMethods = {
     this.scheduleSlideshow();
     const api = window.canvasAPI;
     api?.setBackground?.(look.color);                // 창 바탕색 · 바탕화면 층 사진 창 바탕 (main.js)
+    this.syncDesktopBackground();
+  },
+
+  // 윈도우 배경 화면도 캔버스 바탕과 같게 (설정 › 일반 › 바탕화면 배경 맞추기 — main.js setDesktopBackground)
+  //   화면에 고정: 그 사진 · 같은 맞춤. 캔버스와 함께: 윈도우 배경은 움직일 수 없어 원점에서 보이는 모습을 그림으로 만들어 깖
+  //   (renderHomeWallpaper) — 사진 · 바탕색 · 원점 · 화면 크기가 바뀔 때만. 원점을 읽기 전(켜는 중)에는 미룸
+  async syncDesktopBackground() {
+    const s = this.settings;
+    const api = window.canvasAPI;
+    if (!s || !api?.setDesktopBackground) return;
+    const look = this.backgroundLook();
+    const token = this.wallToken = (this.wallToken || 0) + 1;
     let wall = null;
     if (look.kind === 'image') {                     // 자주 바뀌는 슬라이드 쇼면 윈도우 쪽은 처음 맞춘 사진 그대로
       const rapid = (s.bgImages || []).length > 1 && s.bgInterval > 0 && s.bgInterval < WALL_SYNC_MIN;
       const url = rapid && this.wallSynced ? this.wallSynced : look.image.url;
       this.wallSynced = url;
-      wall = { url, fit: look.move === 'canvas' ? 'tile' : look.fit };
+      wall = { url, fit: look.fit };
+      if (look.move === 'canvas') {
+        wall.fit = 'tile';                           // 그림을 못 만들면 예전처럼 바둑판식
+        if (s.desktopBackground) {
+          if (!this.homeKnown) return;
+          const data = await this.renderHomeWallpaper(url, look.color);
+          if (token !== this.wallToken) return;      // 만드는 사이에 또 바뀜
+          if (data) wall = { url, fit: 'fill', data };
+        }
+      }
     }
-    api?.setDesktopBackground?.(s.desktopBackground, look.color, wall);
+    api.setDesktopBackground(s.desktopBackground, look.color, wall);
+  },
+
+  // 원점(Ctrl+0)에서 보이는 바탕 — 화면 전체 크기(화면 픽셀)에 사진을 이어 붙인 JPEG. 못 만들면 null
+  async renderHomeWallpaper(url, color) {
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const f = this.screenFrame(), v = this.homeView(), r = window.devicePixelRatio || 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(f.width * r);
+      canvas.height = Math.round(f.height * r);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const pattern = ctx.createPattern(img, 'repeat');
+      const k = v.zoom * r;
+      pattern.setTransform(new DOMMatrix([k, 0, 0, k, (v.panX - f.x) * r, (v.panY - f.y) * r]));
+      ctx.imageSmoothingQuality = 'high';
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.92));
+      canvas.width = canvas.height = 0;              // 그림 메모리를 바로 돌려줌
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    } catch (err) {
+      console.warn('원점 배경 그림을 못 만듦', err);
+      return null;
+    }
   },
 
   // 바탕 사진 층 두 장(.canvas-bg-layer) — 새 사진은 다 풀린 뒤 뒤쪽 층에 넣고 겹쳐 바꿈, 앞 사진은 다 바뀐 뒤 내려놓음
@@ -155,6 +209,7 @@ export const backgroundMethods = {
   //   사진 한 장 = 사진의 원래 크기(월드 px). 원점(0, 0)에 맞춰 이어 붙임
   updateBackgroundPosition() {
     const s = this.settings || {};
+    this.placeBackgroundLayers();
     if (s.bgKind !== 'image' || s.bgMove !== 'canvas') return;
     const look = this.backgroundLook();
     if (!look.image) return;
@@ -170,6 +225,39 @@ export const backgroundMethods = {
     const body = document.body.style;
     body.setProperty('--canvas-bg-size', `${w * z}px ${h * z}px`);
     body.setProperty('--canvas-bg-pos', `${this.panX}px ${this.panY}px`);
+  },
+
+  // 화면 전체의 자리 (창 왼쪽 위 기준) — 캔버스 창은 작업 영역(작업 표시줄 뺀 곳)만 덮지만 윈도우 배경 화면은 화면 전체에 깔림
+  //   바탕 사진도 화면 전체를 기준으로 깔아야 종횡비 · 잘리는 곳이 윈도우와 같음 (작업 표시줄 밑 몫은 가려짐)
+  //   창이 화면보다 크면 (화면 크기를 아직 못 따라간 때) 창 그대로
+  screenFrame() {
+    const sc = window.screen;
+    const x = -(sc.availLeft - (sc.left || 0)) || 0, y = -(sc.availTop - (sc.top || 0)) || 0;
+    if (this.viewWidth > sc.width + 1 || this.viewHeight > sc.height + 1) {
+      return { x: 0, y: 0, width: this.viewWidth, height: this.viewHeight };
+    }
+    return { x, y, width: sc.width, height: sc.height };
+  },
+
+  // 바탕 사진 층 자리 — 화면에 고정: 화면 전체 (screenFrame) · 캔버스와 함께: 창 그대로 (styles.css .canvas-bg-layer)
+  placeBackgroundLayers() {
+    const s = this.settings || {};
+    const sc = window.screen;
+    const screenKey = `${sc.width}x${sc.height}@${window.devicePixelRatio}`;
+    if (this.bgScreen !== screenKey) {                 // 화면 크기 · 배율이 바뀜 → 원점 배경 그림도 새로
+      const first = !this.bgScreen;
+      this.bgScreen = screenKey;
+      if (!first && s.bgKind === 'image' && s.bgMove === 'canvas') this.syncDesktopBackground();
+    }
+    const f = s.bgKind === 'image' && s.bgMove !== 'canvas' ? this.screenFrame() : null;
+    const key = f ? `${f.x}|${f.y}|${f.width}|${f.height}` : '';
+    if (this.bgFrame === key) return;
+    this.bgFrame = key;
+    const body = document.body.style;
+    [['x', 'x'], ['y', 'y'], ['w', 'width'], ['h', 'height']].forEach(([name, k]) => {
+      if (f) body.setProperty(`--screen-${name}`, `${f[k]}px`);
+      else body.removeProperty(`--screen-${name}`);
+    });
   },
 
   // 사진 크기를 모르면 (예전에 고른 것) 한 번 읽어 적어 둠
@@ -324,14 +412,15 @@ export const backgroundMethods = {
   },
 
   // ---- 저장한 자리 바탕 사진 ----
-  // 그 자리 넓이 (월드 네모) — 늘 지금 창 크기 ÷ 그 자리 배율: 그 자리로 가면 바탕 사진이 화면에 딱 맞음
+  // 그 자리 넓이 (월드 네모) — 늘 지금 화면 전체 크기 ÷ 그 자리 배율 (screenFrame): 그 자리로 가면 윈도우 배경 화면처럼 깔림
   //   예전에는 저장할 때의 창 크기(vw · vh)로 깔아서, 화면 해상도 · 배율이 바뀐 뒤에는 (1736 → 1440 등)
   //   사진이 화면보다 크게 · 작게 깔렸음. vw · vh 는 저장 파일에 그대로 남겨 둠 (view.js currentView)
   spotRect(spot) {
+    const f = this.screenFrame();
     return {
-      x: spot.x, y: spot.y,
-      width: this.viewWidth / spot.zoom,
-      height: this.viewHeight / spot.zoom,
+      x: spot.x + f.x / spot.zoom, y: spot.y + f.y / spot.zoom,
+      width: f.width / spot.zoom,
+      height: f.height / spot.zoom,
     };
   },
 

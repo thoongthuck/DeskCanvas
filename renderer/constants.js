@@ -113,6 +113,7 @@ export const DEFAULT_SETTINGS = {
   bgFit: 'fill',             // 화면에 고정한 사진 맞춤 — BG_FITS (채우기 · 맞춤 · 늘이기 · 가운데 · 바둑판식)
   bgMove: 'screen',          // 'screen'(화면에 고정) | 'canvas'(캔버스와 함께 — 바둑판식으로 이어 붙임)
   lockView: false,           // 화면 잠금 — 빈 곳 끌기 · 휠로 캔버스가 움직이거나 확대되지 않음 (view.js)
+  jumpAnimation: false,      // 원점 · 저장한 자리로 갈 때 미끄러지듯 이동 — 켜면 그래픽 메모리를 많이 씀 (view.js jumpView)
   zoomSpeed: 'normal',       // 확대 · 축소 감도 — ZOOM_SPEEDS 의 이름
   sleepAfter: 5,             // 가려져 있을 때 절전 — 다 가려진 채 이만큼(분) 지나면 캔버스 화면을 내려놓음, 0 = 끔 (main.js)
   gridSnap: false,           // 격자 모드 — 파일 아이콘이 칸에 맞춰 움직임

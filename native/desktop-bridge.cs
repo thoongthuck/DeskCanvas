@@ -467,15 +467,37 @@ public class DesktopBridge : Form {
   //   hover: 쓰는 창이 없고 (맨 앞 창이 없음 · 작업 표시줄 · 최소화된 창) 마우스가 캔버스 위 — 창을 모두 닫거나 내렸을 때
   //   그 밖 (메모장 · 브라우저 · 시작 메뉴 · 검색 · 우리 설정 창 등이 맨 앞) → "skip" (키보드를 빼앗지 않음)
   //   pinned: 바탕화면 바로 위에 붙잡은 캔버스 (방법 1 — 보통 창) → 그 창을 맨 앞 창으로만 (누른 것과 같음, 자리는 모듈이 바탕화면 위로 지킴)
+  //   가져오는 것은 그 상태가 된 뒤 DESKKEY_SETTLE 넘게 지나고 마우스를 움직였을 때 — Win+D 를 누르자마자 맨 앞 창을 바꾸면
+  //   바탕 화면 보기 움직임과 겹쳐 버벅였고, 다시 눌러 창을 되돌리기도 방해했음. 마우스를 안 움직이면 Win+D 는 윈도우 그대로
+  const int DESKKEY_SETTLE = 700;      // ms
+  const int DESKKEY_MOVE = 12;         // px — 책상이 흔들린 정도는 움직임으로 안 봄
+  static bool deskWaiting = false;
+  static int deskSince;
+  static BridgePoint deskCursor;
+  static bool DeskReady() {
+    BridgePoint now;
+    GetCursorPos(out now);
+    if (!deskWaiting) {
+      deskWaiting = true;
+      deskSince = Environment.TickCount;
+      deskCursor = now;
+      return false;
+    }
+    if (unchecked(Environment.TickCount - deskSince) < DESKKEY_SETTLE) {   // 아직 움직이는 중 — 그동안의 마우스 움직임은 안 셈
+      deskCursor = now;
+      return false;
+    }
+    return Math.Abs(now.X - deskCursor.X) + Math.Abs(now.Y - deskCursor.Y) >= DESKKEY_MOVE;
+  }
   static string DeskKey(long h, bool pinned) {
     IntPtr hwnd = new IntPtr(h);
     if (!IsWindow(hwnd)) return "fail gone";
     IntPtr fg = GetForegroundWindow();
-    if (pinned && fg == hwnd) return "ok already";
+    if (pinned && fg == hwnd) { deskWaiting = false; return "ok already"; }
     uint tid = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
     var info = new GUITHREADINFO();
     info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
-    if (!pinned && GetGUIThreadInfo(tid, ref info) && info.hwndFocus == hwnd) return "ok already";
+    if (!pinned && GetGUIThreadInfo(tid, ref info) && info.hwndFocus == hwnd) { deskWaiting = false; return "ok already"; }
     IntPtr root = GetAncestor(hwnd, GA_ROOT);
     string fgCls = fg == IntPtr.Zero ? "" : Cls(GetAncestor(fg, GA_ROOT));
     string why;
@@ -484,12 +506,14 @@ public class DesktopBridge : Form {
     } else {
       bool idle = fg == IntPtr.Zero || fgCls == "Shell_TrayWnd" || fgCls == "Shell_SecondaryTrayWnd"
         || IsIconic(fg) || !IsWindowVisible(fg);
-      if (!idle) return "skip foreground=" + fgCls;
+      if (!idle) { deskWaiting = false; return "skip foreground=" + fgCls; }
       BridgePoint pt;
       GetCursorPos(out pt);
       if (GetAncestor(WindowFromPoint(pt), GA_ROOT) != root) return "skip cursor";
       why = "hover";
     }
+    if (!DeskReady()) return "skip waiting";
+    deskWaiting = false;
     if (fg != root) {                                             // 바탕화면 창(붙잡은 캔버스는 그 창)을 맨 앞 창으로 — 누른 것과 같음
       uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;
       uint self = GetCurrentThreadId();

@@ -33,6 +33,7 @@ export const settingsMethods = {
     s.wallpaperMode = s.wallpaperMode !== false;
     s.showGrid = !!s.showGrid;
     s.lockView = !!s.lockView;
+    s.jumpAnimation = !!s.jumpAnimation;
     s.desktopBackground = s.desktopBackground !== false;
     s.shortcuts = normalizeShortcuts(s.shortcuts);                       // 바꾼 단축키 (shortcuts.js)
     if (!ZOOM_SPEEDS[s.zoomSpeed]) s.zoomSpeed = 'normal';

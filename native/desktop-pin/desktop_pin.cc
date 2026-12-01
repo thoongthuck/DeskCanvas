@@ -62,7 +62,8 @@ const UINT GW_HWNDPREV = 3, GW_OWNER = 4;
 const int GWLP_WNDPROC = -4, GWL_EXSTYLE = -20;
 const LONG_PTR WS_EX_TOPMOST = 0x8;
 const HWND HWND_TOP = nullptr, HWND_TOPMOST = reinterpret_cast<HWND>(-1), HWND_NOTOPMOST = reinterpret_cast<HWND>(-2);
-const UINT RECHECK_MS = 400;
+const UINT RECHECK_MS = 15;              // 맨 앞 창이 바뀐 뒤 이 간격으로 (윈도우 타이머라 실제 15ms 안팎)
+const int RECHECK_TIMES = 40;            // 이만큼 살핌 (0.6초 안팎)
 const DWORD EVENT_SYSTEM_FOREGROUND = 3, EVENT_OBJECT_REORDER = 0x8004;
 const DWORD WINEVENT_OUTOFCONTEXT = 0, WINEVENT_SKIPOWNPROCESS = 2;
 const int SETTLES_PER_SECOND = 20;       // 다른 프로그램이 같은 자리를 다투면 끝없이 주고받지 않게
@@ -104,7 +105,8 @@ static bool g_raised = false;                   // 바탕화면 보기(Win+D) �
 static unsigned long long g_settleSecond = 0;   // 자리 맞추기 횟수 세기 (1초씩)
 static int g_settleCount = 0;
 static int g_events = 0, g_sinks = 0, g_raises = 0;   // 기록용 — 받은 알림 · 다시 내림 · 바탕화면 보기로 띄움
-static UINT_PTR g_timer = 0;             // 맨 앞 창이 바뀐 뒤 한 번 더 살피기
+static UINT_PTR g_timer = 0;             // 맨 앞 창이 바뀐 뒤 잠깐 동안 거듭 살피기
+static int g_rechecks = 0;               // 남은 횟수
 
 // 윈도우 아이콘 층(SHELLDLL_DefView)을 가진 바탕화면 창 — 윈도우 11 24H2 뒤로는 Progman, 그 전에는 Progman 이나 WorkerW
 static BOOL FindDefViewHost(HWND top, LPARAM out) {
@@ -221,13 +223,23 @@ static LRESULT PinProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return CallWindowProcW(prev, hwnd, msg, wp, lp);
 }
 
+//   Win+D: 바탕화면 창이 캔버스 위로 올라오는 때가 알림 없이 조금 늦게 와서, 예전에는 0.4초 뒤 한 번만 살펴
+//   그동안 캔버스가 사라진 것처럼 보였음 → 짧은 간격으로 거듭 살펴 올라오자마자 띄움
+//   중간에는 띄우고 내리는 것(바탕화면 보기)만, 마지막 한 번은 모두 (사이에 낀 창 내리기 — 다른 프로그램과 거듭 다투지 않게)
 static void Recheck(HWND, UINT, UINT_PTR, DWORD) {
-  if (g_timer) KillTimer(nullptr, g_timer);
-  g_timer = 0;
-  Settle();
+  if (--g_rechecks <= 0) {
+    if (g_timer) KillTimer(nullptr, g_timer);
+    g_timer = 0;
+    Settle();
+    return;
+  }
+  if (!g_hwnd || !g_bottom) return;
+  HWND desk = DesktopHost();
+  if (desk && (g_raised || BelowDesktop(desk))) Settle();
 }
 
 static void RecheckLater() {
+  g_rechecks = RECHECK_TIMES;
   if (!g_timer) g_timer = SetTimer(nullptr, 0, RECHECK_MS, Recheck);
 }
 
