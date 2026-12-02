@@ -59,6 +59,9 @@ body.bg-photo .canvas-bg-layer { display: block; }
 
 /* 원점 · 저장한 자리로 바로 옮기는 장면 — 그림자 등이 앞 배율에서 서서히 바뀌지 않게 (renderer/view.js jumpView) */
 html[data-jumping] #ui-layer *, html[data-jumping] #ui-layer *::before, html[data-jumping] #ui-layer *::after { transition: none !important; }
+/* 옮긴 뒤 살짝 나타남 — 자리 바탕 사진은 빼고 (옅어지면 밑 바탕이 비침) */
+@keyframes jump-in { from { opacity: 0.2; } to { opacity: 1; } }
+html[data-jin] #ui-layer > :not(.spot-bg) { animation: jump-in 90ms ease-out; }
 
 #canvas-container {
   width: 100vw;

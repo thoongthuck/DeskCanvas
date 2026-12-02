@@ -233,7 +233,8 @@ export const settingsWindowMethods = {
     row(canvas, 'row-lockview', 'row.lockView', 'row.lockView.desc',
       this.buildToggle(s.lockView, (on) => this.updateSetting('lockView', on), 'lockview'));
     row(canvas, 'row-jumpanim', 'row.jumpAnim', 'row.jumpAnim.desc',
-      this.buildToggle(s.jumpAnimation, (on) => this.updateSetting('jumpAnimation', on), 'jumpanim'));
+      this.buildDropdown(['fade', 'none', 'slide'].map(v => ({ label: t(`jumpAnim.${v}`), value: v })), s.jumpAnimation,
+        (v) => this.updateSetting('jumpAnimation', v), 'jumpanim'));
     row(canvas, 'row-zoomspeed', 'row.zoomSpeed', 'row.zoomSpeed.desc',
       this.buildDropdown(Object.keys(ZOOM_SPEEDS).map(k => ({ label: t(`zoomSpeed.${k}`), value: k })), s.zoomSpeed,
         (v) => this.updateSetting('zoomSpeed', v), 'zoomspeed'));

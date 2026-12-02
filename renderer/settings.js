@@ -33,7 +33,7 @@ export const settingsMethods = {
     s.wallpaperMode = s.wallpaperMode !== false;
     s.showGrid = !!s.showGrid;
     s.lockView = !!s.lockView;
-    s.jumpAnimation = !!s.jumpAnimation;
+    s.jumpAnimation = s.jumpAnimation === true ? 'slide' : ['fade', 'none', 'slide'].includes(s.jumpAnimation) ? s.jumpAnimation : 'fade';   // 0.5.6 의 켜기 · 끄기는 '미끄러지듯' · 기본
     s.desktopBackground = s.desktopBackground !== false;
     s.shortcuts = normalizeShortcuts(s.shortcuts);                       // 바꾼 단축키 (shortcuts.js)
     if (!ZOOM_SPEEDS[s.zoomSpeed]) s.zoomSpeed = 'normal';

@@ -86,6 +86,7 @@ export const viewMethods = {
   commitView() {
     clearTimeout(this.commitTimer);
     if (!this.previewing) return;
+    this.quietTransitions(400);                      // 휠로 거듭 확대 · 축소해도 그래픽 메모리가 쌓이지 않게 (1170 → 850MB)
     this.updateUIPositions();                        // 미리 보기를 걷어 내고 지금 배율로 배치
     if (this.zoom !== this.fitZoom) this.fitAllNotes();
   },
@@ -115,14 +116,15 @@ export const viewMethods = {
     this.jumpView(this.homeView());
   },
 
-  // 원점 · 저장한 자리로 — 미끄러져 가지 않고 바로 옮김
+  // 원점 · 저장한 자리로 — 설정 › 이동 효과: 'fade'(기본) 바로 옮기고 쪽지 · 판이 살짝 나타남 · 'none' 바로 · 'slide' 미끄러지듯
   //   예전에는 animateView 로 확대 · 축소하며 갔는데, 그동안 화면 전체를 여러 배율로 다시 그려 끊기고
   //   오갈 때마다 그래픽 메모리가 쌓였음 (자리 1 ↔ 4 를 빠르게 36번: 244 → 850MB, 바로 옮기면 400MB 안)
   //   옮기는 장면에는 CSS 전환도 끔 (styles.css data-jumping) — 사진 · 판 그림자가 앞 배율에서 새 배율로 서서히 바뀌며
-  //   중간 크기를 거듭 그려 메모리가 더 쌓였음. 서서히 나타나기도 안 함 (자리 바탕 사진이 옅어진 틈으로 밑 바탕이 비쳤음)
-  //   설정 › '이동 애니메이션' 을 켜면 예전처럼 미끄러지듯 (animateView)
+  //   중간 크기를 거듭 그려 메모리가 더 쌓였음 (전환을 끄면 fade 도 메모리가 늘지 않음: 자리 2 ↔ 3 을 36번 → 340MB)
+  //   fade 는 자리 바탕 사진은 그대로 두고 그 위의 것만 (styles.css data-jin) — 사진까지 옅어지면 밑 바탕이 비쳤음
   jumpView(target) {
-    if (this.settings && this.settings.jumpAnimation) {
+    const mode = this.settings && this.settings.jumpAnimation;
+    if (mode === 'slide') {
       this.animateView(target);
       return;
     }
@@ -132,16 +134,27 @@ export const viewMethods = {
     if (this.zoom === target.zoom && this.panX === target.panX && this.panY === target.panY) return;
     const root = document.documentElement;
     root.dataset.jumping = '1';
+    const fade = mode !== 'none' && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (fade) {
+      delete root.dataset.jin;                                       // 연달아 옮겨도 처음부터 다시
+      void root.offsetWidth;
+    }
     this.zoom = target.zoom;
     this.panX = target.panX;
     this.panY = target.panY;
     this.updateUIPositions();
     this.draw();
     this.scheduleSave({ system: true });
-    const jump = this.jumpCount = (this.jumpCount || 0) + 1;
-    const restore = () => { if (jump === this.jumpCount) delete root.dataset.jumping; };
-    requestAnimationFrame(() => requestAnimationFrame(restore));    // 새 모습이 그려진 뒤에 전환을 다시 켬
-    setTimeout(restore, 300);                                        // 가려져 장면이 안 그려질 때도
+    if (fade) root.dataset.jin = '1';
+    this.quietTransitions(fade ? 220 : 300);
+  },
+
+  // 잠깐 CSS 전환을 끔 (옮긴 · 확대한 장면 — 그림자 등이 앞 배율에서 서서히 바뀌며 중간 크기를 거듭 그리지 않게)
+  quietTransitions(ms) {
+    const root = document.documentElement;
+    root.dataset.jumping = '1';
+    clearTimeout(this.quietTimer);
+    this.quietTimer = setTimeout(() => { delete root.dataset.jumping; delete root.dataset.jin; }, ms);
   },
 
   // 지금 보이는 화면 — 화면 왼쪽 위에 오는 캔버스 자리 x · y 와 배율 (원점 · 저장한 자리가 이 모양)

@@ -1,6 +1,6 @@
 {
   "name": "DeskCanvas",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Infinite canvas wallpaper with sticky notes and file support",
   "main": "main.js",
   "scripts": {
