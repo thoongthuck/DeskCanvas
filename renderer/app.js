@@ -230,6 +230,14 @@ export class InfiniteCanvas {
     // 캔버스가 다른 창에 다 가려지면 (윈도우가 알려 줌) 영상을 쉬고, 오래 가려져 있으면 내려놓음 (photos.js)
     document.addEventListener('visibilitychange', () => this.refreshVideoRest());
     this.watchPixelRatio();
+    // 글꼴(손글씨 · 명조 등)이 다 불러와지면 쪽지 크기를 다시 맞춤 — 켜자마자 그린 표 · 쪽지는 아직 대신 쓰는 글꼴로 잰 크기라
+    //   (표 칸마다 줄이 하나 더 있는 것처럼 길어 보이다가 접었다 펴야 돌아왔음). 화면 밖에 빼 둔 것은 다시 보일 때 (fit.js)
+    if (document.fonts && document.fonts.addEventListener) {
+      document.fonts.addEventListener('loadingdone', () => {
+        clearTimeout(this.fontFitTimer);
+        this.fontFitTimer = setTimeout(() => this.fitAllNotes(), 80);
+      });
+    }
 
     // 창이 닫힐 때 마지막 저장 (자동 저장이 꺼져 있으면 main 이 '저장할까요?'를 먼저 물어봄)
     window.addEventListener('beforeunload', () => this.flushSave());
